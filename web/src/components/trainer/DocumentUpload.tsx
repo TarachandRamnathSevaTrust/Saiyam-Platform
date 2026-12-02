@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { apiService } from '../../lib/api';
+import { getCurrentFinancialYear } from '../../lib/formatters';
+import { ActiveSchoolBanner } from './ActiveSchoolBanner';
 import { SchoolDocument } from '@saiyam/shared';
 import {
   FileCheck,
@@ -149,7 +151,7 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
       const newDoc: SchoolDocument = {
         id: `doc-${Date.now()}`,
         schoolId: activeSchool.id,
-        financialYear: activeSchool.financialYear || '2025-26',
+        financialYear: activeSchool.financialYear || getCurrentFinancialYear(),
         documentType: docType,
         title: file.name || defaultTitle,
         fileUrl,
@@ -168,7 +170,7 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
       if (apiService.isConnected()) {
         await apiService.saveSchoolDocument({
           schoolId: activeSchool.id,
-          financialYear: activeSchool.financialYear || '2025-26',
+          financialYear: activeSchool.financialYear || getCurrentFinancialYear(),
           documentType: docType,
           title: file.name || defaultTitle,
           fileUrl,
@@ -251,6 +253,9 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
     <div className="space-y-5 w-full">
       {/* Hidden Native File Inputs */}
       <input
+        id="doc-upload-request-letter"
+        name="requestLetterFile"
+        aria-label={language === 'mr' ? 'मुख्याध्यापक विनंती पत्र अपलोड करा' : 'Upload Principal Request Letter'}
         ref={requestLetterInputRef}
         type="file"
         accept="image/*,application/pdf"
@@ -264,6 +269,9 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
         }
       />
       <input
+        id="doc-upload-stamped-sheet"
+        name="stampedSheetFile"
+        aria-label={language === 'mr' ? 'मुख्याध्यापक सही व शिक्का अपलोड करा' : 'Upload Official School Seal & Sign'}
         ref={stampedSheetInputRef}
         type="file"
         accept="image/*,application/pdf"
@@ -277,50 +285,16 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
         }
       />
 
-      {/* Top Header & School Selector */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-        <div className="flex items-center space-x-3">
-          {onBack && (
-            <button
-              onClick={onBack}
-              className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer shrink-0"
-              title="Back"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              {language === 'mr' ? 'शाळा कागदपत्रे अपलोड (Documents)' : 'School Documents Upload'}
-            </h2>
-            <p className="text-xs text-slate-500">
-              {activeSchool.name} • {activeSchool.village}
-            </p>
-          </div>
-        </div>
-
-        {/* School Selector Dropdown */}
-        <div className="flex items-center space-x-2 self-start sm:self-auto">
-          <label className="text-xs font-bold text-slate-700 flex items-center space-x-1.5 shrink-0">
-            <Building2 className="w-3.5 h-3.5 text-[#233d76]" />
-            <span>{language === 'mr' ? 'शाळा निवडा:' : 'Select School:'}</span>
-          </label>
-          <select
-            value={activeSchool.id}
-            onChange={(e) => {
-              const found = availableSchools.find((s) => s.id === e.target.value);
-              if (found) setSelectedSchool(found);
-            }}
-            className="text-xs font-bold bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-[#233d76] focus:ring-2 focus:ring-[#233d76] cursor-pointer"
-          >
-            {availableSchools.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} ({s.village})
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+      {/* Top Header & Prominent Active School Banner */}
+      <ActiveSchoolBanner
+        title={language === 'mr' ? 'शाळा कागदपत्रे अपलोड (Documents)' : 'School Documents Upload'}
+        activeSchool={activeSchool}
+        availableSchools={availableSchools}
+        onSelectSchool={(found) => setSelectedSchool(found)}
+        selectId="doc-upload-school-select"
+        language={language}
+        onBack={onBack}
+      />
 
       {/* Guidelines Banner (Matching Page 110 of Saiyam Manual) */}
       <div className="bg-[#f0da9a]/30 border border-[#dfaf27]/50 rounded-2xl p-4 text-[#233d76] shadow-2xs">

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ALL_25_SESSIONS, CurriculumSession } from '@saiyam/shared';
+import { ActiveSchoolBanner } from './ActiveSchoolBanner';
+import { ActionToast } from '../common/ActionToast';
 import {
   BookOpen,
   Camera,
@@ -17,7 +19,6 @@ import {
   CheckCircle2,
   Clock,
   Sparkles,
-  Building2,
   FileSpreadsheet,
 } from 'lucide-react';
 
@@ -65,6 +66,7 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
   const [toolsUsed, setToolsUsed] = useState('');
   const [specialNotes, setSpecialNotes] = useState('');
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [toastKey, setToastKey] = useState(0);
 
   // Uploaded media state
   const [uploadedPhotos, setUploadedPhotos] = useState<string[]>([]);
@@ -218,6 +220,7 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
     });
 
     setSaveSuccess(true);
+    setToastKey((k) => k + 1);
   };
 
   // Client-side image compression: resizes large camera photos to max 900px
@@ -296,97 +299,64 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
 
   return (
     <div className="space-y-4 w-full">
-      {/* Top Header & Back Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs">
-        <div className="flex items-center space-x-3">
-          {onBack && (
-            <button
-              onClick={onBack}
-              className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer shrink-0"
-              title={language === 'mr' ? 'मागे जा' : 'Back'}
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
-              {language === 'mr' ? 'सत्रांच्या नोंदी (२५ सत्रे)' : 'Session Records (25 Sessions)'}
-            </h2>
-            <p className="text-xs text-slate-500 font-medium">
-              {activeSchool.name} • {activeSchool.village}
-            </p>
-          </div>
-        </div>
+      {/* Top Header & Prominent Active School Banner */}
+      <ActiveSchoolBanner
+        title={language === 'mr' ? 'सत्रांच्या नोंदी (२५ सत्रे)' : 'Session Records (25 Sessions)'}
+        activeSchool={activeSchool}
+        availableSchools={availableSchools}
+        onSelectSchool={(found) => setSelectedSchool(found)}
+        selectId="session-log-school-select"
+        language={language}
+        onBack={onBack}
+        actions={
+          <>
+            {exportToExcel && (
+              <button
+                type="button"
+                onClick={() => exportToExcel(activeSchool.id)}
+                className="text-xs font-bold bg-[#dfaf27] hover:bg-[#b88d18] text-[#233d76] px-3 py-1.5 rounded-xl border border-[#dfaf27]/60 flex items-center space-x-1.5 transition-colors cursor-pointer shadow-2xs"
+                title={language === 'mr' ? 'एक्सेल अहवाल डाउनलोड करा' : 'Export Excel Report'}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#233d76]" />
+                <span>{language === 'mr' ? 'एक्सेल अहवाल' : 'Export Excel'}</span>
+              </button>
+            )}
 
-        <div className="flex flex-wrap items-center gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-          {/* In-tab School Selector Dropdown */}
-          <div className="flex items-center space-x-2">
-            <label className="text-xs font-bold text-slate-700 flex items-center space-x-1.5 shrink-0">
-              <Building2 className="w-3.5 h-3.5 text-[#233d76]" />
-              <span>{language === 'mr' ? 'शाळा:' : 'School:'}</span>
-            </label>
-            <select
-              value={activeSchool.id}
-              onChange={(e) => {
-                const found = availableSchools.find((s) => s.id === e.target.value);
-                if (found) setSelectedSchool(found);
-              }}
-              className="text-xs font-bold bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-[#233d76] focus:ring-2 focus:ring-[#233d76] cursor-pointer"
-            >
-              {availableSchools.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.village})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {exportToExcel && (
-            <button
-              type="button"
-              onClick={() => exportToExcel(activeSchool.id)}
-              className="text-xs font-bold bg-[#dfaf27] hover:bg-[#b88d18] text-[#233d76] px-3 py-1.5 rounded-xl border border-[#dfaf27]/60 flex items-center space-x-1.5 transition-colors cursor-pointer shadow-2xs"
-              title={language === 'mr' ? 'एक्सेल अहवाल डाउनलोड करा' : 'Export Excel Report'}
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#233d76]" />
-              <span>{language === 'mr' ? 'एक्सेल अहवाल' : 'Export Excel'}</span>
-            </button>
-          )}
-
-          <span className="text-xs bg-[#f0da9a]/60 text-[#233d76] font-bold px-3 py-1.5 rounded-xl border border-[#dfaf27]/40 flex items-center space-x-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 text-[#233d76]" />
-            <span>
-              {completedCount} / 25 {language === 'mr' ? 'सत्रे पूर्ण' : 'Sessions Done'}
+            <span className="text-xs bg-[#f0da9a]/60 text-[#233d76] font-bold px-3 py-1.5 rounded-xl border border-[#dfaf27]/40 flex items-center space-x-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#233d76]" />
+              <span>
+                {completedCount} / 25 {language === 'mr' ? 'सत्रे पूर्ण' : 'Sessions Done'}
+              </span>
             </span>
-          </span>
 
-          {/* Quick toggle between list and form when on mobile */}
-          <div className="lg:hidden flex items-center space-x-1 bg-slate-100 p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setMobileActiveView('LIST')}
-              className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
-                mobileActiveView === 'LIST'
-                  ? 'bg-[#233d76] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {language === 'mr' ? 'यादी (२५)' : 'List (25)'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileActiveView('FORM')}
-              className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
-                mobileActiveView === 'FORM'
-                  ? 'bg-[#233d76] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {language === 'mr' ? `सत्र ${activeSessionNumber}` : `Session ${activeSessionNumber}`}
-            </button>
-          </div>
-        </div>
-      </div>
+            {/* Quick toggle between list and form when on mobile */}
+            <div className="lg:hidden flex items-center space-x-1 bg-slate-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setMobileActiveView('LIST')}
+                className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  mobileActiveView === 'LIST'
+                    ? 'bg-[#233d76] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {language === 'mr' ? 'यादी (२५)' : 'List (25)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileActiveView('FORM')}
+                className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  mobileActiveView === 'FORM'
+                    ? 'bg-[#233d76] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {language === 'mr' ? `सत्र ${activeSessionNumber}` : `Session ${activeSessionNumber}`}
+              </button>
+            </div>
+          </>
+        }
+      />
 
       {/* Main Container: Master (Session List) + Detail (Active Session Form) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
@@ -418,6 +388,8 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
               <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <select
                 id="session-module-filter"
+                name="moduleFilter"
+                aria-label={language === 'mr' ? 'सत्र विभाग निवडा' : 'Filter session modules'}
                 value={selectedModuleFilter}
                 onChange={(e) =>
                   setSelectedModuleFilter(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))
@@ -750,10 +722,12 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
             <form onSubmit={handleSaveLog} className="p-4 sm:p-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  <label htmlFor="session-conducted-date" className="block text-xs font-bold text-slate-700 mb-1.5">
                     {language === 'mr' ? 'सत्र घेतल्याचा दिनांक *' : 'Conducted Date *'}
                   </label>
                   <input
+                    id="session-conducted-date"
+                    name="conductedDate"
                     type="date"
                     required
                     disabled={isTrustAdmin}
@@ -768,10 +742,12 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  <label htmlFor="session-duration-minutes" className="block text-xs font-bold text-slate-700 mb-1.5">
                     {language === 'mr' ? 'सत्राचा कालावधी (मिनिटे) *' : 'Duration in Minutes *'}
                   </label>
                   <input
+                    id="session-duration-minutes"
+                    name="durationMinutes"
                     type="number"
                     required
                     disabled={isTrustAdmin}
@@ -808,10 +784,12 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
                 </div>
                 <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    <label htmlFor="session-girls-present" className="block text-[11px] font-semibold text-slate-600 mb-1">
                       {language === 'mr' ? 'उपस्थित मुली' : 'Girls'}
                     </label>
                     <input
+                      id="session-girls-present"
+                      name="girlsPresent"
                       type="number"
                       min={0}
                       disabled={isTrustAdmin}
@@ -827,10 +805,12 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    <label htmlFor="session-boys-present" className="block text-[11px] font-semibold text-slate-600 mb-1">
                       {language === 'mr' ? 'उपस्थित मुलगे' : 'Boys'}
                     </label>
                     <input
+                      id="session-boys-present"
+                      name="boysPresent"
                       type="number"
                       min={0}
                       disabled={isTrustAdmin}
@@ -858,10 +838,12 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
 
               {/* Tools Used */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <label htmlFor="session-tools-used" className="block text-xs font-bold text-slate-700 mb-1.5">
                   {language === 'mr' ? 'वापरलेली साधने (उदा. तक्ते, फलक, पेन)' : 'Tools / Materials Used'}
                 </label>
                 <input
+                  id="session-tools-used"
+                  name="toolsUsed"
                   type="text"
                   disabled={isTrustAdmin}
                   placeholder={
@@ -881,10 +863,12 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
 
               {/* Special Notes */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <label htmlFor="session-special-notes" className="block text-xs font-bold text-slate-700 mb-1.5">
                   {language === 'mr' ? 'विशेष नोंदी व निरीक्षणे' : 'Special Notes & Observations'}
                 </label>
                 <textarea
+                  id="session-special-notes"
+                  name="specialNotes"
                   rows={3}
                   disabled={isTrustAdmin}
                   placeholder={
@@ -1137,6 +1121,8 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
                         : '+ Take / Upload Photo 2'}
                     </span>
                     <input
+                      id="session-photo-upload"
+                      name="sessionPhotoUpload"
                       type="file"
                       accept="image/*"
                       capture="environment"
@@ -1199,6 +1185,26 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
           </button>
         </div>
       )}
+
+      <ActionToast
+        message={
+          saveSuccess
+            ? language === 'mr'
+              ? `सत्र ${activeSessionNumber} ची नोंद यशस्वीपणे सेव्ह झाली!`
+              : `Session ${activeSessionNumber} log saved successfully!`
+            : null
+        }
+        flashKey={toastKey}
+        onDismiss={() => setSaveSuccess(false)}
+        actionLabel={
+          activeSessionNumber < 25
+            ? language === 'mr'
+              ? `सत्र ${activeSessionNumber + 1} →`
+              : `Next: #${activeSessionNumber + 1} →`
+            : undefined
+        }
+        onAction={activeSessionNumber < 25 ? handleNextSession : undefined}
+      />
     </div>
   );
 };

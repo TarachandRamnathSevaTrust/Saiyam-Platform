@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   Users,
@@ -7,7 +7,6 @@ import {
   UserPlus,
   Info,
   Hash,
-  ArrowLeft,
   Edit2,
   Trash2,
   X,
@@ -15,6 +14,8 @@ import {
   Building2,
 } from 'lucide-react';
 import { Gender, Student } from '@saiyam/shared';
+import { ActiveSchoolBanner } from './ActiveSchoolBanner';
+import { ActionToast } from '../common/ActionToast';
 
 interface Props {
   onBack?: () => void;
@@ -49,6 +50,16 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
   const [gender, setGender] = useState<Gender>('FEMALE');
   const [standard, setStandard] = useState('8');
   const [division, setDivision] = useState('A');
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastKey, setToastKey] = useState(0);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const triggerToast = (msg: string) => {
+    setToastMsg(msg);
+    setToastKey((k) => k + 1);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3500);
+  };
 
   // Edit Student state
   const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
@@ -86,16 +97,22 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
     e.preventDefault();
     if (!fullName.trim()) return;
 
+    const addedName = fullName.trim();
     addStudent({
       schoolId: activeSchool.id,
       bundleSequenceNo: nextSequenceNo,
-      fullName: fullName.trim(),
+      fullName: addedName,
       gender,
       standard,
       division,
     });
 
     setFullName('');
+    triggerToast(
+      language === 'mr'
+        ? `S-${nextSequenceNo} (${addedName}) ${activeSchool.name} मध्ये नोंदवले!`
+        : `S-${nextSequenceNo} (${addedName}) added to ${activeSchool.name}!`
+    );
   };
 
   const handleStartEdit = (student: Student) => {
@@ -120,6 +137,11 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
     });
 
     setEditingStudentId(null);
+    triggerToast(
+      language === 'mr'
+        ? 'विद्यार्थ्याची माहिती अद्ययावत झाली!'
+        : 'Student record updated!'
+    );
   };
 
   const handleDelete = (student: Student) => {
@@ -135,81 +157,23 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
 
   return (
     <div className="space-y-5 w-full">
-      {/* Back button & Title Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-        <div className="flex items-center space-x-3">
-          {onBack && (
-            <button
-              onClick={onBack}
-              className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer shrink-0"
-              title="Back"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              {language === 'mr' ? 'विद्यार्थी नोंदणी (Roster)' : 'Student Registration'}
-            </h2>
-            <p className="text-xs text-slate-500 font-medium">
-              {activeSchool.name} • {activeSchool.village}
-            </p>
-          </div>
-        </div>
-
-        {/* School Selector Dropdown & Action */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center space-x-2">
-            <label className="text-xs font-bold text-slate-700 flex items-center space-x-1.5 shrink-0">
-              <Building2 className="w-3.5 h-3.5 text-[#233d76]" />
-              <span>{language === 'mr' ? 'शाळा निवडा:' : 'Select School:'}</span>
-            </label>
-            <select
-              value={activeSchool.id}
-              onChange={(e) => {
-                const found = availableSchools.find((s) => s.id === e.target.value);
-                if (found) setSelectedSchool(found);
-              }}
-              className="text-xs font-bold bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-[#233d76] focus:ring-2 focus:ring-[#233d76] cursor-pointer"
-            >
-              {availableSchools.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.village})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {!isTrustAdmin ? (
-            <button
-              onClick={() => {
-                setEditingStudentId(null);
-                setIsAdding(!isAdding);
-              }}
-              className="flex items-center space-x-1.5 bg-[#233d76] hover:bg-[#1b2f5c] text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-xs transition-colors cursor-pointer"
-            >
-              {isAdding ? (
-                <X className="w-4 h-4 text-[#dfaf27]" />
-              ) : (
-                <Plus className="w-4 h-4 text-[#dfaf27]" />
-              )}
-              <span>
-                {isAdding
-                  ? language === 'mr'
-                    ? 'फॉर्म बंद करा'
-                    : 'Close Form'
-                  : language === 'mr'
-                  ? 'नवीन विद्यार्थी जोडा'
-                  : 'Add Student'}
-              </span>
-            </button>
-          ) : (
+      {/* Back button, Title & Prominent Active School Banner */}
+      <ActiveSchoolBanner
+        title={language === 'mr' ? 'विद्यार्थी नोंदणी (Roster)' : 'Student Registration'}
+        activeSchool={activeSchool}
+        availableSchools={availableSchools}
+        onSelectSchool={(found) => setSelectedSchool(found)}
+        selectId="roster-school-select"
+        language={language}
+        onBack={onBack}
+        actions={
+          isTrustAdmin ? (
             <span className="text-xs bg-[#f0da9a]/60 text-[#233d76] font-bold px-3 py-1.5 rounded-lg border border-[#dfaf27]/40">
               {language === 'mr' ? 'विश्वस्त निरीक्षण (Read-Only)' : 'Trust Audit Mode'}
             </span>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
       {/* Trust Admin Read-Only Notice */}
       {isTrustAdmin && (
@@ -246,8 +210,8 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
             onSubmit={handleAddStudent}
             className="bg-slate-50/70 p-5 border-b border-slate-200 animate-fadeIn"
           >
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold text-[#233d76] flex items-center space-x-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <span className="text-xs sm:text-sm font-bold text-[#233d76] flex items-center space-x-1.5">
                 <UserPlus className="w-4 h-4 text-[#dfaf27]" />
                 <span>
                   {language === 'mr'
@@ -255,9 +219,24 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
                     : `Student Information (Serial # S-${nextSequenceNo})`}
                 </span>
               </span>
-              <span className="text-[11px] text-slate-500">
-                {language === 'mr' ? 'माहिती भरून सेव्ह करा' : 'Fill details & press save'}
-              </span>
+              <div className="flex items-center space-x-2">
+                <span className="inline-flex items-center space-x-1.5 text-xs font-extrabold bg-[#233d76] text-white px-3 py-1 rounded-lg shadow-2xs">
+                  <Building2 className="w-3.5 h-3.5 text-[#dfaf27] shrink-0" />
+                  <span>
+                    {language === 'mr'
+                      ? `शाळा: ${activeSchool.name} (${activeSchool.village})`
+                      : `Adding to: ${activeSchool.name} (${activeSchool.village})`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsAdding(false)}
+                  className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  title={language === 'mr' ? 'फॉर्म बंद करा' : 'Close Form'}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -274,10 +253,12 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
 
               {/* Full Name */}
               <div className="sm:col-span-5">
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                <label htmlFor="roster-add-full-name" className="block text-[11px] font-bold text-slate-600 mb-1">
                   {language === 'mr' ? 'विद्यार्थ्याचे नाव *' : 'Student Full Name *'}
                 </label>
                 <input
+                  id="roster-add-full-name"
+                  name="fullName"
                   type="text"
                   required
                   placeholder={language === 'mr' ? 'विद्यार्थ्याचे पूर्ण नाव' : 'Student Full Name'}
@@ -290,10 +271,12 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
 
               {/* Gender (मुलगी / मुलगा from manual) */}
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                <label htmlFor="roster-add-gender" className="block text-[11px] font-bold text-slate-600 mb-1">
                   {language === 'mr' ? 'लिंग *' : 'Gender *'}
                 </label>
                 <select
+                  id="roster-add-gender"
+                  name="gender"
                   aria-label="Select Gender"
                   value={gender}
                   onChange={(e) => setGender(e.target.value as Gender)}
@@ -306,10 +289,12 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
 
               {/* Standard (इयत्ता) */}
               <div className="sm:col-span-1">
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                <label htmlFor="roster-add-standard" className="block text-[11px] font-bold text-slate-600 mb-1">
                   {language === 'mr' ? 'इयत्ता' : 'Class'}
                 </label>
                 <input
+                  id="roster-add-standard"
+                  name="standard"
                   type="text"
                   value={standard}
                   onChange={(e) => setStandard(e.target.value)}
@@ -319,10 +304,12 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
 
               {/* Division (तुकडी) */}
               <div className="sm:col-span-1">
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                <label htmlFor="roster-add-division" className="block text-[11px] font-bold text-slate-600 mb-1">
                   {language === 'mr' ? 'तुकडी' : 'Div'}
                 </label>
                 <input
+                  id="roster-add-division"
+                  name="division"
                   type="text"
                   value={division}
                   onChange={(e) => setDivision(e.target.value)}
@@ -348,13 +335,41 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
         )}
 
         {/* Student List (Matching Page 106: विद्यार्थी - यादी) */}
-        <div className="p-4 bg-slate-50/50 border-b border-slate-200 flex justify-between items-center">
-          <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-            {language === 'mr' ? 'विद्यार्थी - यादी' : 'Student List'}
-          </span>
-          <span className="text-xs bg-[#233d76] text-white font-bold px-2.5 py-0.5 rounded-full">
-            {schoolStudents.length} {language === 'mr' ? 'नोंदवलेले' : 'Registered'}
-          </span>
+        <div className="p-4 bg-slate-50/50 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2">
+          <div className="flex items-center space-x-2.5">
+            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+              {language === 'mr' ? 'विद्यार्थी - यादी' : 'Student List'}
+            </span>
+            <span className="text-xs bg-[#233d76] text-white font-bold px-2.5 py-0.5 rounded-full">
+              {schoolStudents.length} {language === 'mr' ? 'नोंदवलेले' : 'Registered'}
+            </span>
+          </div>
+
+          {!isTrustAdmin && schoolStudents.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingStudentId(null);
+                setIsAdding(!isAdding);
+              }}
+              className="flex items-center space-x-1.5 bg-[#233d76] hover:bg-[#1b2f5c] text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-xs transition-colors cursor-pointer"
+            >
+              {isAdding ? (
+                <X className="w-4 h-4 text-[#dfaf27]" />
+              ) : (
+                <Plus className="w-4 h-4 text-[#dfaf27]" />
+              )}
+              <span>
+                {isAdding
+                  ? language === 'mr'
+                    ? 'फॉर्म बंद करा'
+                    : 'Close Form'
+                  : language === 'mr'
+                  ? 'नवीन विद्यार्थी जोडा'
+                  : 'Add Student'}
+              </span>
+            </button>
+          )}
         </div>
 
         <div className="divide-y divide-slate-100">
@@ -369,11 +384,11 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
                   ? 'विद्यार्थी नोंदवण्यासाठी खालील बटणावर क्लिक करा.'
                   : 'Click below to register the first student.'}
               </p>
-              {!isTrustAdmin && (
+              {!isTrustAdmin && !isAdding && (
                 <button
                   type="button"
                   onClick={() => setIsAdding(true)}
-                  className="inline-flex items-center space-x-1.5 bg-[#233d76] hover:bg-[#1b2f5c] text-white font-bold text-xs px-4 py-2 rounded-xl shadow-xs transition-colors cursor-pointer"
+                  className="inline-flex items-center space-x-1.5 bg-[#233d76] hover:bg-[#1b2f5c] text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-xs transition-colors cursor-pointer"
                 >
                   <Plus className="w-4 h-4 text-[#dfaf27]" />
                   <span>{language === 'mr' ? 'नवीन विद्यार्थी जोडा' : 'Add First Student'}</span>
@@ -412,10 +427,12 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
                       {/* Bundle Serial # */}
                       <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        <label htmlFor={`roster-edit-bundle-${student.id}`} className="block text-[11px] font-bold text-slate-600 mb-1">
                           {language === 'mr' ? 'गठ्ठा क्र.' : 'Bundle #'}
                         </label>
                         <input
+                          id={`roster-edit-bundle-${student.id}`}
+                          name="bundleSequenceNo"
                           type="number"
                           required
                           min={1}
@@ -436,10 +453,12 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
 
                       {/* Full Name */}
                       <div className="sm:col-span-5">
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        <label htmlFor={`roster-edit-name-${student.id}`} className="block text-[11px] font-bold text-slate-600 mb-1">
                           {language === 'mr' ? 'विद्यार्थ्याचे पूर्ण नाव *' : 'Student Full Name *'}
                         </label>
                         <input
+                          id={`roster-edit-name-${student.id}`}
+                          name="editFullName"
                           type="text"
                           required
                           value={editFullName}
@@ -451,10 +470,12 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
 
                       {/* Gender */}
                       <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        <label htmlFor={`roster-edit-gender-${student.id}`} className="block text-[11px] font-bold text-slate-600 mb-1">
                           {language === 'mr' ? 'लिंग' : 'Gender'}
                         </label>
                         <select
+                          id={`roster-edit-gender-${student.id}`}
+                          name="editGender"
                           value={editGender}
                           onChange={(e) => setEditGender(e.target.value as Gender)}
                           className="w-full bg-white px-2 py-1.5 rounded-lg border border-slate-300 cursor-pointer"
@@ -466,10 +487,12 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
 
                       {/* Standard */}
                       <div className="sm:col-span-1">
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        <label htmlFor={`roster-edit-standard-${student.id}`} className="block text-[11px] font-bold text-slate-600 mb-1">
                           {language === 'mr' ? 'इयत्ता' : 'Class'}
                         </label>
                         <input
+                          id={`roster-edit-standard-${student.id}`}
+                          name="editStandard"
                           type="text"
                           value={editStandard}
                           onChange={(e) => setEditStandard(e.target.value)}
@@ -479,10 +502,12 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
 
                       {/* Division */}
                       <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        <label htmlFor={`roster-edit-division-${student.id}`} className="block text-[11px] font-bold text-slate-600 mb-1">
                           {language === 'mr' ? 'तुकडी' : 'Div'}
                         </label>
                         <input
+                          id={`roster-edit-division-${student.id}`}
+                          name="editDivision"
                           type="text"
                           value={editDivision}
                           onChange={(e) => setEditDivision(e.target.value)}
@@ -573,6 +598,12 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
           </div>
         )}
       </div>
+
+      <ActionToast
+        message={toastMsg}
+        flashKey={toastKey}
+        onDismiss={() => setToastMsg(null)}
+      />
     </div>
   );
 };

@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { apiService } from '../../lib/api';
-import { formatOrgName } from '../../lib/formatters';
+import { formatOrgName, generateOrgCode } from '../../lib/formatters';
+import { ActionToast } from '../common/ActionToast';
+import {
+  getCoordinatorCandidates,
+  getTrainerCandidates,
+  findUserAssignmentConflict,
+} from '../../lib/userGuards';
 import {
   Building2,
   Users,
@@ -58,6 +64,7 @@ export const GovernancePanel: React.FC = () => {
   const [editingOrgId, setEditingOrgId] = useState<string | null>(null);
   const [orgName, setOrgName] = useState('');
   const [orgCode, setOrgCode] = useState('');
+  const [isOrgCodeEdited, setIsOrgCodeEdited] = useState(false);
   const [orgType, setOrgType] = useState<Organization['orgType']>('PARTNER_NGO');
   const [orgContactPerson, setOrgContactPerson] = useState('');
   const [orgContactPhone, setOrgContactPhone] = useState('');
@@ -88,10 +95,14 @@ export const GovernancePanel: React.FC = () => {
 
   // Feedback notifications
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
+  const [toastKey, setToastKey] = useState(0);
+  const notifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const triggerNotify = (message: string, type: 'success' | 'info' = 'success') => {
     setNotification({ message, type });
-    setTimeout(() => setNotification(null), 3000);
+    setToastKey((k) => k + 1);
+    if (notifyTimerRef.current) clearTimeout(notifyTimerRef.current);
+    notifyTimerRef.current = setTimeout(() => setNotification(null), 3500);
   };
 
   // --- Organization Handlers ---
@@ -99,6 +110,7 @@ export const GovernancePanel: React.FC = () => {
     setEditingOrgId(org.id);
     setOrgName(org.nameMr || org.nameEn);
     setOrgCode(org.code);
+    setIsOrgCodeEdited(true);
     setOrgType(org.orgType);
     setOrgContactPerson(org.contactPerson || '');
     setOrgContactPhone(org.contactPhone || '');
@@ -107,16 +119,21 @@ export const GovernancePanel: React.FC = () => {
 
     // Check if a coordinator is assigned to this org
     const existingCoord = users.find(
-      (u) => u.role === 'ORG_COORDINATOR' && u.organizationCode === org.code
+      (u) =>
+        (u.role === 'ORG_COORDINATOR' && u.organizationCode === org.code) ||
+        u.id === org.coordinatorUserId ||
+        (org.coordinatorEmail && u.email.toLowerCase() === org.coordinatorEmail.toLowerCase())
     );
     if (existingCoord || org.coordinatorEmail) {
       setHasCoordinator(true);
+      setSelectedProfileId(existingCoord?.id || '__NEW_MANUAL__');
       setCoordinatorName(existingCoord?.fullName || org.coordinatorUserName || org.contactPerson || '');
       setCoordinatorEmail(existingCoord?.email || org.coordinatorEmail || org.contactEmail || '');
       setCoordinatorPhone(existingCoord?.phone || org.contactPhone || '');
       setCoordinatorAuthUserId(existingCoord?.authUserId || '');
     } else {
       setHasCoordinator(false);
+      setSelectedProfileId('');
       setCoordinatorName('');
       setCoordinatorEmail('');
       setCoordinatorPhone('');
@@ -129,6 +146,7 @@ export const GovernancePanel: React.FC = () => {
     setEditingOrgId(null);
     setOrgName('');
     setOrgCode('');
+    setIsOrgCodeEdited(false);
     setOrgContactPerson('');
     setOrgContactPhone('');
     setOrgContactEmail('');
@@ -178,37 +196,65 @@ export const GovernancePanel: React.FC = () => {
 
   const handleSaveOrg = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!orgName.trim() || !orgCode.trim()) {
-      alert(language === 'mr' ? 'कृपया संस्थेचे नाव व कोड भरा.' : 'Please enter organization name and code.');
+    if (!orgName.trim()) {
+      alert(language === 'mr' ? 'कृपया संस्थेचे नाव भरा.' : 'Please enter organization name.');
       return;
     }
 
-    const cleanCode = orgCode.trim().toUpperCase().replace(/\s+/g, '_');
+    const rawCode =
+      orgCode.trim() ||
+      generateOrgCode(
+        orgName,
+        organizations.filter((o) => o.id !== editingOrgId).map((o) => o.code)
+      );
+    const cleanCode = rawCode.toUpperCase().replace(/\s+/g, '_');
     let coordUserId: string | undefined = undefined;
 
     // Handle Coordinator Account Creation/Update
     if (hasCoordinator && coordinatorEmail.trim()) {
       const cName = coordinatorName.trim() || orgContactPerson.trim() || `${cleanCode} Lead`;
-      const cEmail = coordinatorEmail.trim();
-      const resolvedAuthId = coordinatorAuthUserId.trim() || `auth-coord-${cleanCode.toLowerCase()}-${Date.now().toString(36)}`;
-      const existingCoord = users.find(
-        (u) => u.role === 'ORG_COORDINATOR' && u.organizationCode === cleanCode
-      );
+      const cEmail = coordinatorEmail.trim().toLowerCase();
+      const cPhone = coordinatorPhone.trim() || orgContactPhone.trim();
 
-      if (existingCoord) {
-        updateUser(existingCoord.id, {
+      const matchedExistingUser =
+        (selectedProfileId && selectedProfileId !== '__NEW_MANUAL__'
+          ? users.find((u) => u.id === selectedProfileId)
+          : undefined) ||
+        users.find((u) => u.email.toLowerCase() === cEmail) ||
+        users.find((u) => u.role === 'ORG_COORDINATOR' && u.organizationCode === cleanCode);
+
+      if (matchedExistingUser) {
+        const conflict = findUserAssignmentConflict(
+          matchedExistingUser,
+          'ORG_COORDINATOR',
+          cleanCode,
+          language
+        );
+        if (conflict) {
+          alert(conflict);
+          return;
+        }
+
+        const resolvedAuthId =
+          coordinatorAuthUserId.trim() || matchedExistingUser.authUserId || matchedExistingUser.id;
+        updateUser(matchedExistingUser.id, {
           fullName: cName,
           email: cEmail,
-          phone: coordinatorPhone.trim() || orgContactPhone.trim(),
+          phone: cPhone,
+          role: 'ORG_COORDINATOR',
           authUserId: resolvedAuthId,
+          organizationId: editingOrgId || matchedExistingUser.organizationId,
           organizationCode: cleanCode,
         });
-        coordUserId = existingCoord.id;
+        coordUserId = matchedExistingUser.id;
       } else {
+        const resolvedAuthId =
+          coordinatorAuthUserId.trim() ||
+          `auth-coord-${cleanCode.toLowerCase()}-${Date.now().toString(36)}`;
         const newCoord = addUser({
           fullName: cName,
           email: cEmail,
-          phone: coordinatorPhone.trim() || orgContactPhone.trim(),
+          phone: cPhone,
           role: 'ORG_COORDINATOR',
           organizationCode: cleanCode,
           authUserId: resolvedAuthId,
@@ -307,6 +353,24 @@ export const GovernancePanel: React.FC = () => {
     }
 
     const targetUserId = editingTrainerId || (selectedTrainerProfileId && selectedTrainerProfileId !== '__NEW__' ? selectedTrainerProfileId : null);
+    const cleanEmail = trainerEmail.trim().toLowerCase();
+    const conflictTarget = targetUserId
+      ? users.find((u) => u.id === targetUserId)
+      : users.find((u) => u.email.toLowerCase() === cleanEmail);
+
+    // Block assigning an existing Coordinator, Admin, or trainer already tied to another org
+    if (conflictTarget && conflictTarget.id !== editingTrainerId) {
+      const conflict = findUserAssignmentConflict(
+        conflictTarget,
+        'FIELD_TRAINER',
+        selectedOrgCode || undefined,
+        language
+      );
+      if (conflict) {
+        alert(conflict);
+        return;
+      }
+    }
 
     if (!targetUserId && (!trainerPassword.trim() || trainerPassword.trim().length < 6)) {
       alert(
@@ -407,6 +471,8 @@ export const GovernancePanel: React.FC = () => {
   };
 
   const fieldTrainers = users.filter((u) => u.role === 'FIELD_TRAINER');
+  const coordinatorCandidates = getCoordinatorCandidates(users, orgCode, Boolean(editingOrgId));
+  const trainerCandidates = getTrainerCandidates(users, selectedOrgCode);
 
   return (
     <div className="w-full max-w-[1650px] mx-auto space-y-6">
@@ -720,14 +786,26 @@ export const GovernancePanel: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="gov-org-name" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'संस्थेचे नाव *' : 'Organization Name *'}
                   </label>
                   <input
+                    id="gov-org-name"
+                    name="orgName"
                     type="text"
                     required
                     value={orgName}
-                    onChange={(e) => setOrgName(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setOrgName(val);
+                      if (!isOrgCodeEdited && !editingOrgId) {
+                        setOrgCode(
+                          val.trim()
+                            ? generateOrgCode(val, organizations.map((o) => o.code))
+                            : ''
+                        );
+                      }
+                    }}
                     placeholder={language === 'mr' ? 'उदा. ज्ञान प्रबोधिनी, सह्याद्री...' : 'e.g. Jnana Prabodhini, VOPA...'}
                     className="w-full p-2.5 rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
                     autoFocus
@@ -735,24 +813,30 @@ export const GovernancePanel: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
-                    {language === 'mr' ? 'संस्था कोड *' : 'Organization Code *'}
+                  <label htmlFor="gov-org-code" className="font-bold text-slate-700 block mb-1">
+                    {language === 'mr' ? 'संस्था कोड (आपोआप तयार)' : 'Organization Code (Auto-generated)'}
                   </label>
                   <input
+                    id="gov-org-code"
+                    name="orgCode"
                     type="text"
-                    required
                     value={orgCode}
-                    onChange={(e) => setOrgCode(e.target.value.toUpperCase())}
-                    placeholder="e.g. NGO_1, JPIP..."
-                    className="w-full p-2.5 rounded-xl border border-slate-200 font-mono uppercase focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
+                    onChange={(e) => {
+                      setIsOrgCodeEdited(e.target.value.trim().length > 0);
+                      setOrgCode(e.target.value.toUpperCase());
+                    }}
+                    placeholder={language === 'mr' ? 'नावावरून आपोआप तयार होईल...' : 'Auto-fills from name (editable)...'}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 font-mono uppercase focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
                   />
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="gov-org-type" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'संस्थेचा प्रकार' : 'Organization Type'}
                   </label>
                   <select
+                    id="gov-org-type"
+                    name="orgType"
                     value={orgType}
                     onChange={(e) => setOrgType(e.target.value as any)}
                     className="w-full p-2.5 rounded-xl border border-slate-200 font-bold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
@@ -766,10 +850,12 @@ export const GovernancePanel: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="gov-org-contact-person" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'संपर्क प्रतिनिधी' : 'Contact Person / Lead'}
                   </label>
                   <input
+                    id="gov-org-contact-person"
+                    name="orgContactPerson"
                     type="text"
                     value={orgContactPerson}
                     onChange={(e) => setOrgContactPerson(e.target.value)}
@@ -779,10 +865,12 @@ export const GovernancePanel: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="gov-org-contact-phone" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'मोबाईल नंबर' : 'Phone Number'}
                   </label>
                   <input
+                    id="gov-org-contact-phone"
+                    name="orgContactPhone"
                     type="tel"
                     value={orgContactPhone}
                     onChange={(e) => setOrgContactPhone(e.target.value)}
@@ -792,10 +880,12 @@ export const GovernancePanel: React.FC = () => {
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="gov-org-contact-email" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'ईमेल आयडी' : 'Email Address'}
                   </label>
                   <input
+                    id="gov-org-contact-email"
+                    name="orgContactEmail"
                     type="email"
                     value={orgContactEmail}
                     onChange={(e) => setOrgContactEmail(e.target.value)}
@@ -806,10 +896,12 @@ export const GovernancePanel: React.FC = () => {
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 block mb-1 text-xs">
+                <label htmlFor="gov-org-description" className="font-bold text-slate-700 block mb-1 text-xs">
                   {language === 'mr' ? 'वर्णन व कार्यक्षेत्र' : 'Description & Scope'}
                 </label>
                 <textarea
+                  id="gov-org-description"
+                  name="orgDescription"
                   rows={2}
                   value={orgDescription}
                   onChange={(e) => setOrgDescription(e.target.value)}
@@ -827,8 +919,10 @@ export const GovernancePanel: React.FC = () => {
                       {language === 'mr' ? 'संस्था समन्वयक खाते नियुक्त करा' : 'Assign Coordinator Login User'}
                     </span>
                   </div>
-                  <label className="flex items-center space-x-2 cursor-pointer">
+                  <label htmlFor="gov-has-coordinator" className="flex items-center space-x-2 cursor-pointer">
                     <input
+                      id="gov-has-coordinator"
+                      name="hasCoordinator"
                       type="checkbox"
                       checked={hasCoordinator}
                       onChange={(e) => {
@@ -858,7 +952,7 @@ export const GovernancePanel: React.FC = () => {
                     {/* Select from existing Supabase backend users */}
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="font-bold text-slate-700 block text-xs">
+                        <label htmlFor="gov-coord-profile-select" className="font-bold text-slate-700 block text-xs">
                           {language === 'mr'
                             ? 'बॅकएंड प्रोफाइलमधून वापरकर्ता निवडा (Supabase Profiles)'
                             : 'Select User from Backend Profiles (Supabase Auth)'}
@@ -874,16 +968,18 @@ export const GovernancePanel: React.FC = () => {
                       </div>
 
                       <select
+                        id="gov-coord-profile-select"
+                        name="selectedProfileId"
                         value={selectedProfileId}
                         onChange={(e) => handleSelectProfile(e.target.value)}
                         className="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
                       >
                         <option value="">
                           {language === 'mr'
-                            ? `-- नोंदणीकृत वापरकर्ता निवडा (${users.length} उपलब्ध) --`
-                            : `-- Choose a registered backend profile (${users.length} available) --`}
+                            ? `-- नोंदणीकृत (उपलब्ध) वापरकर्ता निवडा (${coordinatorCandidates.length} उपलब्ध) --`
+                            : `-- Choose an eligible backend profile (${coordinatorCandidates.length} available) --`}
                         </option>
-                        {users.map((u) => (
+                        {coordinatorCandidates.map((u) => (
                           <option key={u.id} value={u.id}>
                             {u.fullName} ({u.email}) — [{u.role ? u.role : (language === 'mr' ? '⏳ भूमिका बाकी' : '⏳ Unassigned')}] {u.organizationCode ? `(Org: ${u.organizationCode})` : ''}
                           </option>
@@ -898,10 +994,12 @@ export const GovernancePanel: React.FC = () => {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">
+                      <label htmlFor="gov-coord-name" className="font-bold text-slate-700 block mb-1">
                         {language === 'mr' ? 'समन्वयकाचे नाव *' : 'Coordinator Name *'}
                       </label>
                       <input
+                        id="gov-coord-name"
+                        name="coordinatorName"
                         type="text"
                         required={hasCoordinator}
                         value={coordinatorName}
@@ -912,10 +1010,12 @@ export const GovernancePanel: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">
+                      <label htmlFor="gov-coord-email" className="font-bold text-slate-700 block mb-1">
                         {language === 'mr' ? 'लॉगिन ईमेल *' : 'Login Email *'}
                       </label>
                       <input
+                        id="gov-coord-email"
+                        name="coordinatorEmail"
                         type="email"
                         required={hasCoordinator}
                         value={coordinatorEmail}
@@ -926,10 +1026,12 @@ export const GovernancePanel: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">
+                      <label htmlFor="gov-coord-phone" className="font-bold text-slate-700 block mb-1">
                         {language === 'mr' ? 'फोन नंबर' : 'Phone'}
                       </label>
                       <input
+                        id="gov-coord-phone"
+                        name="coordinatorPhone"
                         type="tel"
                         value={coordinatorPhone}
                         onChange={(e) => setCoordinatorPhone(e.target.value)}
@@ -939,11 +1041,13 @@ export const GovernancePanel: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">
+                      <label htmlFor="gov-coord-auth-id" className="font-bold text-slate-700 block mb-1">
                         {language === 'mr' ? 'Supabase Auth ID (UUID)' : 'Supabase Auth UUID'}
                       </label>
                       <div className="flex space-x-1.5">
                         <input
+                          id="gov-coord-auth-id"
+                          name="coordinatorAuthUserId"
                           type="text"
                           value={coordinatorAuthUserId}
                           onChange={(e) => setCoordinatorAuthUserId(e.target.value)}
@@ -1160,24 +1264,26 @@ export const GovernancePanel: React.FC = () => {
 
               {!editingTrainerId && (
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                  <label className="font-bold text-slate-700 block mb-1 text-[11px]">
+                  <label htmlFor="gov-trainer-profile-select" className="font-bold text-slate-700 block mb-1 text-[11px]">
                     {language === 'mr'
                       ? 'नोंदणीकृत प्रोफाइलमधून निवडा (उदा. भूमिका वाटप बाकी असलेला वापरकर्ता) किंवा नवीन तयार करा:'
                       : 'Select Existing Registered Profile (e.g. Pending Role User) or Create New User:'}
                   </label>
                   <select
+                    id="gov-trainer-profile-select"
+                    name="selectedTrainerProfileId"
                     value={selectedTrainerProfileId}
                     onChange={(e) => handleSelectTrainerProfile(e.target.value)}
                     className="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
                   >
                     <option value="__NEW__">
                       {language === 'mr'
-                        ? '+ नवीन वापरकर्ता व पासवर्ड तयार करा (Create New Auth Account)'
-                        : '+ Create New Auth User Account with Password'}
+                        ? `+ नवीन वापरकर्ता व पासवर्ड तयार करा (${trainerCandidates.length} उपलब्ध प्रोफाइल्स)`
+                        : `+ Create New Auth User Account with Password (${trainerCandidates.length} unassigned available)`}
                     </option>
-                    {users.map((u) => (
+                    {trainerCandidates.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.fullName} ({u.email}) — [{u.role ? u.role : (language === 'mr' ? '⏳ भूमिका बाकी' : '⏳ Unassigned')}] {u.organizationCode ? `(Org: ${u.organizationCode})` : ''}
+                        {u.fullName} ({u.email}) — [{language === 'mr' ? '⏳ भूमिका बाकी' : '⏳ Unassigned'}] {u.organizationCode ? `(Org: ${u.organizationCode})` : ''}
                       </option>
                     ))}
                   </select>
@@ -1186,10 +1292,12 @@ export const GovernancePanel: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="gov-trainer-name" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'प्रशिक्षकाचे पूर्ण नाव *' : 'Full Name *'}
                   </label>
                   <input
+                    id="gov-trainer-name"
+                    name="trainerName"
                     type="text"
                     required
                     value={trainerName}
@@ -1201,10 +1309,12 @@ export const GovernancePanel: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="gov-trainer-email" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'लॉगिन ईमेल आयडी *' : 'Login Email Address *'}
                   </label>
                   <input
+                    id="gov-trainer-email"
+                    name="trainerEmail"
                     type="email"
                     required
                     value={trainerEmail}
@@ -1215,10 +1325,12 @@ export const GovernancePanel: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="gov-trainer-phone" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'मोबाईल नंबर' : 'Phone Number'}
                   </label>
                   <input
+                    id="gov-trainer-phone"
+                    name="trainerPhone"
                     type="tel"
                     value={trainerPhone}
                     onChange={(e) => setTrainerPhone(e.target.value)}
@@ -1228,10 +1340,12 @@ export const GovernancePanel: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="gov-trainer-org" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'संस्था नियुक्त करा' : 'Assign Organization'}
                   </label>
                   <select
+                    id="gov-trainer-org"
+                    name="selectedOrgCode"
                     value={selectedOrgCode}
                     onChange={(e) => setSelectedOrgCode(e.target.value)}
                     className="w-full p-2.5 rounded-xl border border-slate-200 font-bold text-[#233d76] bg-slate-50 focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
@@ -1261,7 +1375,7 @@ export const GovernancePanel: React.FC = () => {
                   ) : (
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="font-bold text-slate-700 block">
+                        <label htmlFor="gov-trainer-password" className="font-bold text-slate-700 block">
                           {language === 'mr' ? 'Supabase Auth पासवर्ड *' : 'Supabase Auth Password *'}
                         </label>
                         <span className="text-[10px] text-slate-400 font-medium">
@@ -1270,6 +1384,8 @@ export const GovernancePanel: React.FC = () => {
                       </div>
                       <div className="relative">
                         <input
+                          id="gov-trainer-password"
+                          name="trainerPassword"
                           type={showTrainerPassword ? 'text' : 'password'}
                           required
                           minLength={6}
@@ -1616,6 +1732,9 @@ export const GovernancePanel: React.FC = () => {
                           ) : (
                             <div className="flex items-center space-x-1.5">
                               <select
+                                id={`gov-school-trainer-${school.id}`}
+                                name="assignedTrainerId"
+                                aria-label={language === 'mr' ? 'प्रशिक्षक निवडा' : 'Select Field Trainer'}
                                 value={school.assignedTrainerId || mappedTrainer?.id || ''}
                                 onChange={(e) => {
                                   if (e.target.value) {
@@ -1655,6 +1774,12 @@ export const GovernancePanel: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ActionToast
+        message={notification?.message || null}
+        flashKey={toastKey}
+        onDismiss={() => setNotification(null)}
+      />
     </div>
   );
 };

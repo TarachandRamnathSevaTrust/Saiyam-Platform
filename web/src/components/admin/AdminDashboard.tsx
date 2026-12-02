@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { OrganizationManagementModal } from './OrganizationManagementModal';
-import { formatOrgName, formatGender, formatAssessmentStatus } from '../../lib/formatters';
+import { formatOrgName, formatGender, formatAssessmentStatus, matchesFinancialYear } from '../../lib/formatters';
 import {
   Users,
   Building2,
@@ -62,8 +62,7 @@ export const AdminDashboard: React.FC = () => {
 
   // Filter schools by financial year and selected organization
   const orgSchools = schools.filter((s) => {
-    const matchesFY = !s.financialYear || s.financialYear === financialYear;
-    if (!matchesFY) return false;
+    if (!matchesFinancialYear(s.financialYear, financialYear)) return false;
     if (selectedOrgFilter === 'ALL') return true;
     return (s.organizationCode || 'TRST_DIRECT') === selectedOrgFilter;
   });
@@ -72,8 +71,7 @@ export const AdminDashboard: React.FC = () => {
 
   // Filter student pairs by financial year, organization, school (from top scope bar), and search query
   const filteredPairs = assessmentPairs.filter((p) => {
-    const matchesFY = !p.financialYear || p.financialYear === financialYear;
-    if (!matchesFY) return false;
+    if (!matchesFinancialYear(p.financialYear, financialYear)) return false;
     const student = students.find((s) => s.id === p.studentId);
     if (selectedOrgFilter !== 'ALL') {
       if (!student || !orgSchoolIds.has(student.schoolId)) return false;
@@ -139,8 +137,7 @@ export const AdminDashboard: React.FC = () => {
     return new Set(
       sessionLogs
         .filter((l) => {
-          const matchesFY = !l.financialYear || l.financialYear === financialYear;
-          if (!matchesFY) return false;
+          if (!matchesFinancialYear(l.financialYear, financialYear)) return false;
           if (selectedSchoolFilter !== 'ALL') {
             return l.schoolId === selectedSchoolFilter;
           }
@@ -162,8 +159,7 @@ export const AdminDashboard: React.FC = () => {
 
   const calcPaperMetrics = (pType: 'MKMH' | 'MMAT' | 'ERT') => {
     const pairs = assessmentPairs.filter((p) => {
-      const matchesFY = !p.financialYear || p.financialYear === financialYear;
-      if (!matchesFY) return false;
+      if (!matchesFinancialYear(p.financialYear, financialYear)) return false;
       if (p.paperType !== pType || !p.preTest || !p.postTest) return false;
       const student = students.find((s) => s.id === p.studentId);
       if (selectedOrgFilter !== 'ALL') {
@@ -229,7 +225,14 @@ export const AdminDashboard: React.FC = () => {
               {language === 'mr' ? 'विश्वस्त डॅशबोर्ड' : 'Trust Executive Portal'}
             </span>
             <span className="text-[10px] sm:text-xs bg-[#1a2d57] text-[#dfaf27] font-bold px-2.5 py-1 rounded-md border border-[#dfaf27]/40">
-              📅 {language === 'mr' ? `आर्थिक वर्ष: FY ${financialYear}` : `Financial Year: FY ${financialYear}`}
+              📅{' '}
+              {financialYear === 'ALL'
+                ? language === 'mr'
+                  ? 'आर्थिक वर्ष: सर्व वर्षे'
+                  : 'Financial Year: All Years'
+                : language === 'mr'
+                ? `आर्थिक वर्ष: FY ${financialYear}`
+                : `Financial Year: FY ${financialYear}`}
             </span>
             <span className="text-[10px] sm:text-xs bg-[#1a2d57] text-[#f0da9a] font-semibold px-2 py-1 rounded-md border border-[#3b5998] flex items-center space-x-1">
               <ShieldCheck className="w-3 h-3 text-[#dfaf27]" />
@@ -447,6 +450,8 @@ export const AdminDashboard: React.FC = () => {
           <div className="flex items-center space-x-2 text-xs bg-slate-50 px-3 py-2 rounded-xl border border-slate-300 w-full sm:w-auto shadow-2xs">
             <Filter className="w-4 h-4 text-[#233d76] shrink-0" />
             <select
+              id="admin-school-scope-filter"
+              name="schoolScope"
               aria-label="Select School Scope"
               value={selectedSchoolFilter}
               onChange={(e) => setSelectedSchoolFilter(e.target.value)}
@@ -637,6 +642,13 @@ export const AdminDashboard: React.FC = () => {
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                   <input
+                    id="admin-student-search"
+                    name="studentSearch"
+                    aria-label={
+                      language === 'mr'
+                        ? 'विद्यार्थी नाव किंवा गट क्र. शोधा'
+                        : 'Search student name or bundle'
+                    }
                     type="text"
                     placeholder={
                       language === 'mr'

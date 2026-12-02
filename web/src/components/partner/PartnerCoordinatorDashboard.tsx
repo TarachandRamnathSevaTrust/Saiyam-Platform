@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { formatOrgName } from '../../lib/formatters';
+import { formatOrgName, matchesFinancialYear } from '../../lib/formatters';
 import {
   Building2,
   Users,
@@ -54,7 +54,7 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
 
   const orgSchools = schools.filter(
     (s) =>
-      (!s.financialYear || s.financialYear === financialYear) &&
+      matchesFinancialYear(s.financialYear, financialYear) &&
       (s.organizationCode || '') === currentOrg.code
   );
 
@@ -95,7 +95,12 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
               {language === 'mr' ? 'भागीदार संस्था केंद्र' : 'Partner NGO Portal'}
             </span>
             <span className="text-[10px] sm:text-xs bg-[#1a2d57] text-[#dfaf27] font-bold px-2.5 py-1 rounded-md border border-[#dfaf27]/40">
-              📅 FY {financialYear}
+              📅{' '}
+              {financialYear === 'ALL'
+                ? language === 'mr'
+                  ? 'सर्व आर्थिक वर्षे'
+                  : 'All Financial Years'
+                : `FY ${financialYear}`}
             </span>
             <span className="text-[10px] sm:text-xs bg-[#1a2d57] text-[#f0da9a] font-semibold px-2 py-1 rounded-md border border-[#3b5998] flex items-center space-x-1">
               <ShieldCheck className="w-3 h-3 text-[#dfaf27]" />

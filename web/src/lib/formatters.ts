@@ -51,3 +51,76 @@ export const formatAssessmentStatus = (
   if (status === 'POST_COMPLETED' || status === 'POST_ONLY') return language === 'mr' ? 'Post पूर्ण' : 'Post Done';
   return language === 'mr' ? 'बाकी' : 'Pending';
 };
+
+/**
+ * Generate a clean, unique uppercase Organization Code from an organization's name.
+ */
+export const generateOrgCode = (
+  orgName: string,
+  existingCodes: string[] = []
+): string => {
+  const words = orgName
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  let base = '';
+  if (words.length === 0) {
+    base = 'ORG';
+  } else if (words.length === 1) {
+    base = words[0].slice(0, 14);
+  } else {
+    const joined = words.join('_');
+    base = joined.length <= 16 ? joined : words.map((w) => w[0]).join('').slice(0, 8);
+  }
+
+  const upperExisting = new Set(existingCodes.map((c) => c.toUpperCase()));
+  if (!upperExisting.has(base)) return base;
+
+  let counter = 2;
+  while (upperExisting.has(`${base}_${counter}`)) {
+    counter++;
+  }
+  return `${base}_${counter}`;
+};
+
+/**
+ * Compute the current Indian Financial Year (April 1 to March 31), e.g. '2026-27'.
+ */
+export const getCurrentFinancialYear = (date: Date = new Date()): string => {
+  const year = date.getFullYear();
+  const month = date.getMonth(); // 0 = Jan, 3 = Apr
+  const startYear = month >= 3 ? year : year - 1;
+  const endYearShort = String(startYear + 1).slice(-2);
+  return `${startYear}-${endYearShort}`;
+};
+
+/**
+ * Build sorted list of available Financial Years (newest first),
+ * always including the current FY and baseline FY 2025-26.
+ */
+export const getAvailableFinancialYears = (
+  recordYears: (string | undefined)[] = []
+): string[] => {
+  const years = new Set<string>([getCurrentFinancialYear(), '2025-26']);
+  for (const fy of recordYears) {
+    if (fy && fy !== 'ALL') {
+      years.add(fy);
+    }
+  }
+  return Array.from(years).sort((a, b) => b.localeCompare(a));
+};
+
+/**
+ * Check whether a record matches the active Financial Year filter ('ALL' or 'YYYY-YY').
+ */
+export const matchesFinancialYear = (
+  recordFY: string | undefined,
+  selectedFY: string
+): boolean => {
+  if (selectedFY === 'ALL') return true;
+  return !recordFY || recordFY === selectedFY;
+};

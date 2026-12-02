@@ -1,12 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { apiService } from '../../lib/api';
 import { PaperType } from '@saiyam/shared';
+import { ActiveSchoolBanner } from './ActiveSchoolBanner';
+import { ActionToast } from '../common/ActionToast';
 import {
   Check,
   RotateCcw,
   Sparkles,
-  ArrowLeft,
   ChevronRight,
   ChevronLeft,
   Save,
@@ -17,7 +18,6 @@ import {
   CheckCircle2,
   Clock,
   HelpCircle,
-  Building2,
 } from 'lucide-react';
 
 interface Props {
@@ -56,6 +56,8 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
   // Local state for answers being entered
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [toastKey, setToastKey] = useState<number>(0);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Student filter & search for easy navigation
   const [studentFilter, setStudentFilter] = useState<'ALL' | 'PENDING' | 'DONE'>('ALL');
@@ -226,7 +228,9 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
       );
     }
 
-    setTimeout(() => {
+    setToastKey((k) => k + 1);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
       setSaveMessage(null);
     }, 4500);
   };
@@ -254,55 +258,20 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
 
   return (
     <div className="space-y-4 w-full">
-      {/* Top Header & Back Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-        <div className="flex items-center space-x-3">
-          {onBack && (
-            <button
-              onClick={onBack}
-              className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer shrink-0"
-              title="Back"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              {language === 'mr' ? 'विद्यार्थी चाचण्या नोंदणी (Pre / Post Tests)' : 'Pre & Post Assessments Entry'}
-            </h2>
-            <p className="text-xs text-slate-500 font-medium">
-              {activeSchool.name} • {activeSchool.village}
-            </p>
-          </div>
-        </div>
-
-        {/* School Selector Dropdown & Helper */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center space-x-2">
-            <label className="text-xs font-bold text-slate-700 flex items-center space-x-1.5 shrink-0">
-              <Building2 className="w-3.5 h-3.5 text-[#233d76]" />
-              <span>{language === 'mr' ? 'शाळा निवडा:' : 'Select School:'}</span>
-            </label>
-            <select
-              value={activeSchool.id}
-              onChange={(e) => {
-                const found = availableSchools.find((s) => s.id === e.target.value);
-                if (found) {
-                  setSelectedSchool(found);
-                  setSelectedStudentId('');
-                  setAnswers({});
-                }
-              }}
-              className="text-xs font-bold bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-[#233d76] focus:ring-2 focus:ring-[#233d76] cursor-pointer"
-            >
-              {availableSchools.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.village})
-                </option>
-              ))}
-            </select>
-          </div>
-
+      {/* Top Header & Prominent Active School Banner */}
+      <ActiveSchoolBanner
+        title={language === 'mr' ? 'विद्यार्थी चाचण्या नोंदणी (Pre / Post Tests)' : 'Pre & Post Assessments Entry'}
+        activeSchool={activeSchool}
+        availableSchools={availableSchools}
+        onSelectSchool={(found) => {
+          setSelectedSchool(found);
+          setSelectedStudentId('');
+          setAnswers({});
+        }}
+        selectId="assessment-school-select"
+        language={language}
+        onBack={onBack}
+        actions={
           <div className="hidden sm:inline-flex items-center space-x-1.5 text-xs text-[#233d76] bg-[#f0da9a]/40 px-3 py-2 rounded-xl border border-[#dfaf27]/40 font-semibold shrink-0">
             <Sparkles className="w-3.5 h-3.5 text-[#dfaf27] shrink-0" />
             <span>
@@ -311,8 +280,8 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
                 : 'Enter marks sequentially (S-1, S-2...)'}
             </span>
           </div>
-        </div>
-      </div>
+        }
+      />
 
       {/* Compact Assessment Mode Toolbar (Pre/Post Phase & 3 Test Papers) */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-2.5 sm:p-3 space-y-2">
@@ -458,6 +427,9 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
               <input
+                id="assessment-student-search"
+                name="studentSearch"
+                aria-label={language === 'mr' ? 'विद्यार्थी नाव किंवा S-क्र. शोधा' : 'Search by name or S-number'}
                 type="text"
                 placeholder={
                   language === 'mr'
@@ -638,6 +610,9 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
                   {/* Active Student Dropdown Jumper & Info */}
                   <div className="flex-1 min-w-0">
                     <select
+                      id="assessment-active-student-select"
+                      name="activeStudentId"
+                      aria-label={language === 'mr' ? 'विद्यार्थी निवडा' : 'Select Student'}
                       value={activeStudent.id}
                       onChange={(e) => goToStudent(e.target.value)}
                       className="w-full text-xs font-bold text-[#233d76] bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl py-2 px-2 text-center cursor-pointer truncate focus:ring-1 focus:ring-[#233d76]"
@@ -818,6 +793,13 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
                 </div>
 
                 {/* Bottom Action Footer with "Save & Next Student" */}
+                {saveMessage && (
+                  <div className="bg-emerald-50 border-2 border-emerald-400 text-emerald-900 rounded-xl p-3 text-xs font-bold flex items-center space-x-2 shadow-2xs animate-toast-flash">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{saveMessage}</span>
+                  </div>
+                )}
+
                 <div className="pt-5 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3">
                   <span className="text-xs text-slate-500 text-center sm:text-left">
                     {isTrustAdmin
@@ -904,6 +886,12 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
           </button>
         </div>
       )}
+
+      <ActionToast
+        message={saveMessage}
+        flashKey={toastKey}
+        onDismiss={() => setSaveMessage(null)}
+      />
     </div>
   );
 };

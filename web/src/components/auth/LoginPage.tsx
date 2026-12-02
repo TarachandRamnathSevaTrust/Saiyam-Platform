@@ -165,13 +165,15 @@ export const LoginPage: React.FC = () => {
               )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <label htmlFor="login-email" className="block text-xs font-bold text-slate-700 mb-1.5">
                   {language === 'mr' ? 'नोंदणीकृत ईमेल आयडी' : 'Registered Email Address'}{' '}
                   <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    id="login-email"
+                    name="email"
                     type="email"
                     required
                     autoComplete="email"
@@ -188,13 +190,15 @@ export const LoginPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <label htmlFor="login-password" className="block text-xs font-bold text-slate-700 mb-1.5">
                   {language === 'mr' ? 'पासवर्ड' : 'Password'}{' '}
                   <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    id="login-password"
+                    name="password"
                     type={showPassword ? 'text' : 'password'}
                     required
                     autoComplete="current-password"

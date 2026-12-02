@@ -11,6 +11,8 @@ export const Header: React.FC = () => {
     language,
     setLanguage,
     financialYear,
+    setFinancialYear,
+    availableFinancialYears,
     selectedSchool,
     setSelectedSchool,
     schools,
@@ -87,13 +89,29 @@ export const Header: React.FC = () => {
               </button>
             </div>
 
-            {/* Active Financial Year Badge (Desktop) */}
+            {/* Financial Year Selector (Desktop) */}
             <div
-              className="hidden sm:flex items-center space-x-1.5 text-xs font-bold px-2.5 sm:px-3 py-1.5 rounded-lg border border-[#dfaf27]/50 bg-[#1a2d57] text-[#f0da9a] shadow-2xs select-none"
-              title={language === 'mr' ? 'चालू शैक्षणिक व आर्थिक वर्ष: २०२५-२६' : 'Active Financial Year: FY 2025–26'}
+              className="hidden sm:flex items-center space-x-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg border border-[#dfaf27]/50 bg-[#1a2d57] text-[#f0da9a] shadow-2xs"
+              title={language === 'mr' ? 'आर्थिक वर्ष निवडा' : 'Select Financial Year'}
             >
-              <Calendar className="w-3.5 h-3.5 text-[#dfaf27]" />
-              <span className="tracking-wide">FY {financialYear}</span>
+              <Calendar className="w-3.5 h-3.5 text-[#dfaf27] shrink-0" />
+              <select
+                id="header-fy-select"
+                name="financialYear"
+                aria-label={language === 'mr' ? 'आर्थिक वर्ष निवडा' : 'Select Financial Year'}
+                value={financialYear}
+                onChange={(e) => setFinancialYear(e.target.value)}
+                className="bg-transparent text-[#f0da9a] font-bold text-xs tracking-wide focus:outline-hidden cursor-pointer pr-1"
+              >
+                {availableFinancialYears.map((fy) => (
+                  <option key={fy} value={fy} className="bg-[#1a2d57] text-white">
+                    FY {fy}
+                  </option>
+                ))}
+                <option value="ALL" className="bg-[#1a2d57] text-white">
+                  {language === 'mr' ? 'सर्व वर्षे (All)' : 'All Years'}
+                </option>
+              </select>
             </div>
 
             {/* Active Authenticated User Badge (Desktop - Static & Clean) */}
@@ -148,13 +166,29 @@ export const Header: React.FC = () => {
             )}
           </div>
 
-          {/* Active Financial Year (Mobile Badge) */}
+          {/* Financial Year Selector (Mobile Badge) */}
           <div
-            className="shrink-0 flex items-center space-x-1 text-[10px] font-black rounded-md border border-[#dfaf27]/60 bg-[#233d76] text-[#dfaf27] px-2 py-0.5 select-none"
-            title={language === 'mr' ? 'चालू आर्थिक वर्ष' : 'Active Financial Year'}
+            className="shrink-0 flex items-center space-x-1 text-[10px] font-black rounded-md border border-[#dfaf27]/60 bg-[#233d76] text-[#dfaf27] px-2 py-0.5"
+            title={language === 'mr' ? 'आर्थिक वर्ष निवडा' : 'Select Financial Year'}
           >
-            <Calendar className="w-2.5 h-2.5 text-[#dfaf27]" />
-            <span>FY {financialYear}</span>
+            <Calendar className="w-2.5 h-2.5 text-[#dfaf27] shrink-0" />
+            <select
+              id="header-fy-select-mobile"
+              name="financialYearMobile"
+              aria-label={language === 'mr' ? 'आर्थिक वर्ष निवडा' : 'Select Financial Year'}
+              value={financialYear}
+              onChange={(e) => setFinancialYear(e.target.value)}
+              className="bg-transparent text-[#dfaf27] font-black text-[10px] focus:outline-hidden cursor-pointer"
+            >
+              {availableFinancialYears.map((fy) => (
+                <option key={fy} value={fy} className="bg-[#1a2d57] text-white">
+                  FY {fy}
+                </option>
+              ))}
+              <option value="ALL" className="bg-[#1a2d57] text-white">
+                {language === 'mr' ? 'सर्व वर्षे' : 'All'}
+              </option>
+            </select>
           </div>
         </div>
       )}

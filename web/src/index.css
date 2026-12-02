@@ -37,3 +37,32 @@
     font-family: "Tiro Devanagari Marathi", "Philosopher", sans-serif;
   }
 }
+
+@keyframes toastFlash {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0) scale(1.03);
+    box-shadow: 0 0 0 6px rgba(223, 175, 39, 0.55);
+  }
+  36% {
+    transform: scale(0.99);
+    box-shadow: 0 0 0 2px rgba(223, 175, 39, 0.25);
+  }
+  55% {
+    transform: scale(1.02);
+    box-shadow: 0 0 0 6px rgba(223, 175, 39, 0.5);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    box-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.25);
+  }
+}
+
+.animate-toast-flash {
+  animation: toastFlash 0.9s ease-out both;
+}

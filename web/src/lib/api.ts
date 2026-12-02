@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured, createIsolatedAuthClient } from './supabase';
+import { getCurrentFinancialYear } from './formatters';
 import {
   School,
   Student,
@@ -200,11 +201,27 @@ export const apiService = {
           .maybeSingle();
 
         if (existingProfile) {
+          const existingRole = existingProfile.role as string | null;
+          const existingOrg = existingProfile.organization_code as string | null;
+
+          // Never hijack or overwrite users who already hold a role or belong to another org
+          if (existingRole) {
+            return {
+              user: null,
+              error: `User ${cleanEmail} is already assigned role "${existingRole}"${existingOrg ? ` in organization "${existingOrg}"` : ''}. Please use a separate email for a new trainer.`,
+            };
+          }
+          if (existingOrg && data.organizationCode && existingOrg !== data.organizationCode) {
+            return {
+              user: null,
+              error: `User ${cleanEmail} already belongs to organization "${existingOrg}" and cannot be assigned to "${data.organizationCode}".`,
+            };
+          }
           authUserId = existingProfile.id;
         } else {
           return {
             user: null,
-            error: 'User already exists in Supabase Auth, but matching profile was not found. Please log in or manage via Supabase dashboard.',
+            error: 'User already exists in Supabase Auth, but matching profile was not found. Please use a different email or manage via Supabase dashboard.',
           };
         }
       }
@@ -502,7 +519,7 @@ export const apiService = {
       const { data, error } = await supabase
         .from('schools')
         .insert({
-          financial_year: school.financialYear || '2025-26',
+          financial_year: school.financialYear || getCurrentFinancialYear(),
           organization_code: school.organizationCode || 'TRST_DIRECT',
           name: school.name,
           village: school.village,
@@ -520,7 +537,7 @@ export const apiService = {
       if (error) throw error;
       return {
         id: data.id,
-        financialYear: data.financial_year || school.financialYear || '2025-26',
+        financialYear: data.financial_year || school.financialYear || getCurrentFinancialYear(),
         organizationCode: data.organization_code || school.organizationCode || 'TRST_DIRECT',
         name: data.name,
         village: data.village,
@@ -675,7 +692,7 @@ export const apiService = {
         .from('students')
         .insert({
           school_id: student.schoolId,
-          financial_year: student.financialYear || '2025-26',
+          financial_year: student.financialYear || getCurrentFinancialYear(),
           bundle_sequence_no: student.bundleSequenceNo,
           full_name: student.fullName,
           gender: student.gender,
@@ -689,7 +706,7 @@ export const apiService = {
       return {
         id: data.id,
         schoolId: data.school_id,
-        financialYear: data.financial_year || '2025-26',
+        financialYear: data.financial_year || getCurrentFinancialYear(),
         bundleSequenceNo: data.bundle_sequence_no,
         fullName: data.full_name,
         gender: data.gender,
@@ -796,7 +813,7 @@ export const apiService = {
         .upsert(
           {
             school_id: log.schoolId,
-            financial_year: log.financialYear || '2025-26',
+            financial_year: log.financialYear || getCurrentFinancialYear(),
             session_number: log.sessionNumber,
             conducted_date: log.conductedDate,
             duration_minutes: log.durationMinutes,
@@ -846,7 +863,7 @@ export const apiService = {
       return {
         id: data.id,
         schoolId: data.school_id,
-        financialYear: data.financial_year || '2025-26',
+        financialYear: data.financial_year || getCurrentFinancialYear(),
         sessionNumber: data.session_number,
         conductedDate: data.conducted_date,
         durationMinutes: data.duration_minutes,
@@ -1182,7 +1199,7 @@ export const apiService = {
         .from('school_documents')
         .insert({
           school_id: doc.schoolId,
-          financial_year: doc.financialYear || '2025-26',
+          financial_year: doc.financialYear || getCurrentFinancialYear(),
           document_type: doc.documentType,
           title: doc.title,
           file_url: doc.fileUrl,

@@ -18,7 +18,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Organization, UserProfile } from '@saiyam/shared';
-import { formatOrgName } from '../../lib/formatters';
+import { formatOrgName, generateOrgCode } from '../../lib/formatters';
+import { getCoordinatorCandidates, findUserAssignmentConflict } from '../../lib/userGuards';
 
 interface Props {
   isOpen: boolean;
@@ -45,6 +46,7 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
   // Organization fields
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
+  const [isCodeEdited, setIsCodeEdited] = useState(false);
   const [orgType, setOrgType] = useState<Organization['orgType']>('PARTNER_NGO');
   const [contactPerson, setContactPerson] = useState('');
   const [contactPhone, setContactPhone] = useState('');
@@ -66,6 +68,7 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
   const resetForm = () => {
     setName('');
     setCode('');
+    setIsCodeEdited(false);
     setOrgType('PARTNER_NGO');
     setContactPerson('');
     setContactPhone('');
@@ -117,6 +120,7 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
     setEditingOrgId(org.id);
     setName(org.nameMr || org.nameEn);
     setCode(org.code);
+    setIsCodeEdited(true);
     setOrgType(org.orgType);
     setContactPerson(org.contactPerson || '');
     setContactPhone(org.contactPhone || '');
@@ -156,12 +160,18 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !code.trim()) {
-      alert(language === 'mr' ? 'कृपया संस्थेचे नाव आणि कोड प्रविष्ट करा.' : 'Please enter organization name and code.');
+    if (!name.trim()) {
+      alert(language === 'mr' ? 'कृपया संस्थेचे नाव प्रविष्ट करा.' : 'Please enter organization name.');
       return;
     }
 
-    const cleanCode = code.trim().toUpperCase().replace(/\s+/g, '_');
+    const rawCode =
+      code.trim() ||
+      generateOrgCode(
+        name,
+        organizations.filter((o) => o.id !== editingOrgId).map((o) => o.code)
+      );
+    const cleanCode = rawCode.toUpperCase().replace(/\s+/g, '_');
     let coordUserId: string | undefined = undefined;
     let coordUserName: string | undefined = undefined;
     let coordUserEmail: string | undefined = undefined;
@@ -172,6 +182,12 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
         // Link to existing backend user from Supabase profiles
         const chosenUser = users.find((u) => u.id === selectedUserId);
         if (chosenUser) {
+          const conflict = findUserAssignmentConflict(chosenUser, 'ORG_COORDINATOR', cleanCode, language);
+          if (conflict) {
+            alert(conflict);
+            return;
+          }
+
           coordUserId = chosenUser.id;
           coordUserName = chosenUser.fullName;
           coordUserEmail = chosenUser.email;
@@ -179,6 +195,7 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
           // Update user role to ORG_COORDINATOR and assign org code
           updateUser(chosenUser.id, {
             role: 'ORG_COORDINATOR',
+            organizationId: editingOrgId || chosenUser.organizationId,
             organizationCode: cleanCode,
           });
         }
@@ -188,18 +205,23 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
         const cEmail = coordinatorEmail.trim().toLowerCase();
         const cPhone = coordinatorPhone.trim() || contactPhone.trim();
 
-        const existingUser = users.find(
-          (u) =>
-            u.email.toLowerCase() === cEmail ||
-            (u.organizationCode === cleanCode && u.role === 'ORG_COORDINATOR')
-        );
+        const existingUser =
+          users.find((u) => u.email.toLowerCase() === cEmail) ||
+          users.find((u) => u.organizationCode === cleanCode && u.role === 'ORG_COORDINATOR');
 
         if (existingUser) {
+          const conflict = findUserAssignmentConflict(existingUser, 'ORG_COORDINATOR', cleanCode, language);
+          if (conflict) {
+            alert(conflict);
+            return;
+          }
+
           updateUser(existingUser.id, {
             fullName: cName,
             email: cEmail,
             phone: cPhone,
             role: 'ORG_COORDINATOR',
+            organizationId: editingOrgId || existingUser.organizationId,
             organizationCode: cleanCode,
           });
           coordUserId = existingUser.id;
@@ -337,14 +359,26 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
               {/* Organization Basic Info */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="org-modal-name" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'संस्थेचे नाव *' : 'Organization Name *'}
                   </label>
                   <input
+                    id="org-modal-name"
+                    name="orgName"
                     type="text"
                     required
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setName(val);
+                      if (!isCodeEdited && !editingOrgId) {
+                        setCode(
+                          val.trim()
+                            ? generateOrgCode(val, organizations.map((o) => o.code))
+                            : ''
+                        );
+                      }
+                    }}
                     placeholder={language === 'mr' ? 'उदा. ज्ञान प्रबोधिनी, सह्याद्री...' : 'e.g. Jnana Prabodhini, VOPA...'}
                     className="w-full p-2.5 rounded-xl border border-slate-200 bg-white focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
                     autoFocus
@@ -352,24 +386,30 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
-                    {language === 'mr' ? 'संस्था कोड *' : 'Organization Code *'}
+                  <label htmlFor="org-modal-code" className="font-bold text-slate-700 block mb-1">
+                    {language === 'mr' ? 'संस्था कोड (आपोआप तयार)' : 'Organization Code (Auto-generated)'}
                   </label>
                   <input
+                    id="org-modal-code"
+                    name="orgCode"
                     type="text"
-                    required
                     value={code}
-                    onChange={(e) => setCode(e.target.value.toUpperCase())}
-                    placeholder="e.g. NGO_CODE, JPIP..."
-                    className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-mono uppercase focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
+                    onChange={(e) => {
+                      setIsCodeEdited(e.target.value.trim().length > 0);
+                      setCode(e.target.value.toUpperCase());
+                    }}
+                    placeholder={language === 'mr' ? 'नावावरून आपोआप तयार होईल...' : 'Auto-fills from name (editable)...'}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 font-mono uppercase focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
                   />
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="org-modal-type" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'संस्थेचा प्रकार' : 'Organization Type'}
                   </label>
                   <select
+                    id="org-modal-type"
+                    name="orgType"
                     value={orgType}
                     onChange={(e) => setOrgType(e.target.value as any)}
                     className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-bold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
@@ -383,10 +423,12 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="org-modal-contact-person" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'संपर्क प्रतिनिधी' : 'Contact Person / Lead'}
                   </label>
                   <input
+                    id="org-modal-contact-person"
+                    name="contactPerson"
                     type="text"
                     value={contactPerson}
                     onChange={(e) => setContactPerson(e.target.value)}
@@ -396,10 +438,12 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="org-modal-contact-phone" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'मोबाईल नंबर' : 'Phone Number'}
                   </label>
                   <input
+                    id="org-modal-contact-phone"
+                    name="contactPhone"
                     type="tel"
                     value={contactPhone}
                     onChange={(e) => setContactPhone(e.target.value)}
@@ -409,10 +453,12 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">
+                  <label htmlFor="org-modal-contact-email" className="font-bold text-slate-700 block mb-1">
                     {language === 'mr' ? 'अधिकृत ईमेल' : 'Official Email'}
                   </label>
                   <input
+                    id="org-modal-contact-email"
+                    name="contactEmail"
                     type="email"
                     value={contactEmail}
                     onChange={(e) => setContactEmail(e.target.value)}
@@ -423,10 +469,12 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 block mb-1 text-xs">
+                <label htmlFor="org-modal-description" className="font-bold text-slate-700 block mb-1 text-xs">
                   {language === 'mr' ? 'वर्णन व कार्यक्षेत्र' : 'Description & Scope'}
                 </label>
                 <textarea
+                  id="org-modal-description"
+                  name="description"
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
@@ -438,8 +486,10 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
               {/* Coordinator User Assignment Section */}
               <div className="bg-[#233d76]/5 rounded-xl p-4 border border-[#233d76]/20 space-y-3">
                 <div className="flex items-center justify-between">
-                  <label className="flex items-center space-x-2.5 cursor-pointer">
+                  <label htmlFor="org-modal-assign-coordinator" className="flex items-center space-x-2.5 cursor-pointer">
                     <input
+                      id="org-modal-assign-coordinator"
+                      name="assignCoordinator"
                       type="checkbox"
                       checked={assignCoordinator}
                       onChange={(e) => setAssignCoordinator(e.target.checked)}
@@ -478,26 +528,35 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
                   <div className="space-y-3 pt-1 pl-6">
                     {/* User Selection Dropdown */}
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1 text-[11px]">
+                      <label htmlFor="org-modal-existing-user" className="font-bold text-slate-700 block mb-1 text-[11px]">
                         {language === 'mr'
                           ? 'बॅकएंड प्रोफाइलमधून वापरकर्ता निवडा *'
                           : 'Select Existing User from Backend (Supabase Profiles) *'}
                       </label>
                       <select
+                        id="org-modal-existing-user"
+                        name="selectedUserId"
                         value={selectedUserId}
                         onChange={(e) => handleSelectExistingUser(e.target.value)}
                         className="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-medium focus:ring-2 focus:ring-[#233d76]"
                       >
-                        <option value="">
-                          {language === 'mr'
-                            ? `-- नोंदणीकृत वापरकर्ता निवडा (${users.length} उपलब्ध) --`
-                            : `-- Choose a registered user (${users.length} available) --`}
-                        </option>
-                        {users.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.fullName} ({u.email}) — [{u.role ? u.role : (language === 'mr' ? '⏳ भूमिका बाकी' : '⏳ Unassigned')}] {u.organizationCode ? `(Org: ${u.organizationCode})` : ''}
-                          </option>
-                        ))}
+                        {(() => {
+                          const candidates = getCoordinatorCandidates(users, code, Boolean(editingOrgId));
+                          return (
+                            <>
+                              <option value="">
+                                {language === 'mr'
+                                  ? `-- नोंदणीकृत (उपलब्ध) वापरकर्ता निवडा (${candidates.length} उपलब्ध) --`
+                                  : `-- Choose an eligible user (${candidates.length} available) --`}
+                              </option>
+                              {candidates.map((u) => (
+                                <option key={u.id} value={u.id}>
+                                  {u.fullName} ({u.email}) — [{u.role ? u.role : (language === 'mr' ? '⏳ भूमिका बाकी' : '⏳ Unassigned')}] {u.organizationCode ? `(Org: ${u.organizationCode})` : ''}
+                                </option>
+                              ))}
+                            </>
+                          );
+                        })()}
                         <option value="__NEW_MANUAL__">
                           {language === 'mr'
                             ? '+ नवीन वापरकर्ता माहिती मॅन्युअली प्रविष्ट करा (Manual Entry)'
@@ -531,10 +590,12 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
                     {selectedUserId === '__NEW_MANUAL__' && (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 bg-white p-3 rounded-xl border border-slate-200">
                         <div>
-                          <label className="font-bold text-slate-700 block mb-1 text-[11px]">
+                          <label htmlFor="org-modal-coord-name" className="font-bold text-slate-700 block mb-1 text-[11px]">
                             {language === 'mr' ? 'समन्वयक नाव *' : 'Coordinator Name *'}
                           </label>
                           <input
+                            id="org-modal-coord-name"
+                            name="coordinatorName"
                             type="text"
                             required
                             value={coordinatorName}
@@ -545,10 +606,12 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
                         </div>
 
                         <div>
-                          <label className="font-bold text-slate-700 block mb-1 text-[11px]">
+                          <label htmlFor="org-modal-coord-email" className="font-bold text-slate-700 block mb-1 text-[11px]">
                             {language === 'mr' ? 'लॉगिन ईमेल *' : 'Login Email *'}
                           </label>
                           <input
+                            id="org-modal-coord-email"
+                            name="coordinatorEmail"
                             type="email"
                             required
                             value={coordinatorEmail}
@@ -559,10 +622,12 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
                         </div>
 
                         <div>
-                          <label className="font-bold text-slate-700 block mb-1 text-[11px]">
+                          <label htmlFor="org-modal-coord-phone" className="font-bold text-slate-700 block mb-1 text-[11px]">
                             {language === 'mr' ? 'मोबाईल नंबर' : 'Phone Number'}
                           </label>
                           <input
+                            id="org-modal-coord-phone"
+                            name="coordinatorPhone"
                             type="tel"
                             value={coordinatorPhone}
                             onChange={(e) => setCoordinatorPhone(e.target.value)}

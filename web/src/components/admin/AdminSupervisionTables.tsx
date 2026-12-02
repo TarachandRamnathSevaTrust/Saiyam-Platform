@@ -147,6 +147,9 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
           <div className="relative w-full sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
+              id="supervision-search"
+              name="supervisionSearch"
+              aria-label={language === 'mr' ? 'शोधा' : 'Search'}
               type="text"
               placeholder={language === 'mr' ? 'शोधा...' : 'Search...'}
               value={searchTerm}
@@ -165,6 +168,9 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
 
           {activeTab === 'STUDENTS' && (
             <select
+              id="supervision-school-filter"
+              name="schoolFilter"
+              aria-label={language === 'mr' ? 'शाळा निवडा' : 'Filter by school'}
               value={filterSchoolId}
               onChange={(e) => setFilterSchoolId(e.target.value)}
               className="text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-700 font-semibold cursor-pointer"
@@ -180,6 +186,9 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
 
           {activeTab === 'STUDENTS' && (
             <select
+              id="supervision-gender-filter"
+              name="genderFilter"
+              aria-label={language === 'mr' ? 'लिंग निवडा' : 'Filter by gender'}
               value={filterGender}
               onChange={(e) => setFilterGender(e.target.value)}
               className="text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-700 font-semibold cursor-pointer"

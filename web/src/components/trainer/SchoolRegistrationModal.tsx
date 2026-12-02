@@ -95,10 +95,12 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
           {/* Implementing Organization Assignment (dropdown shown if Admin or unassigned) */}
           {!currentUser.organizationCode && organizations.length > 0 && (
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="school-reg-org" className="block text-xs font-bold text-slate-700 mb-1">
                 {language === 'mr' ? 'अंमलबजावणी संस्था' : 'Implementing Organization'}
               </label>
               <select
+                id="school-reg-org"
+                name="organizationCode"
                 value={organizationCode}
                 onChange={(e) => setOrganizationCode(e.target.value)}
                 className="w-full text-sm px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-[#233d76] bg-slate-50 focus:ring-2 focus:ring-[#233d76] focus:outline-hidden cursor-pointer"
@@ -115,10 +117,12 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
 
           {/* School Name */}
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label htmlFor="school-reg-name" className="block text-xs font-bold text-slate-700 mb-1">
               {language === 'mr' ? 'शाळा/संस्थेचे नाव *' : 'School Name *'}
             </label>
             <input
+              id="school-reg-name"
+              name="schoolName"
               type="text"
               required
               placeholder={language === 'mr' ? 'उदा. शाळेचे नाव...' : 'e.g. School / Institution Name...'}
@@ -132,10 +136,12 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
           {/* Location fields */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="school-reg-village" className="block text-xs font-bold text-slate-700 mb-1">
                 {language === 'mr' ? 'गाव / शहर *' : 'Village / City *'}
               </label>
               <input
+                id="school-reg-village"
+                name="village"
                 type="text"
                 required
                 value={village}
@@ -144,10 +150,12 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="school-reg-taluka" className="block text-xs font-bold text-slate-700 mb-1">
                 {language === 'mr' ? 'तालुका *' : 'Taluka *'}
               </label>
               <input
+                id="school-reg-taluka"
+                name="taluka"
                 type="text"
                 required
                 value={taluka}
@@ -159,10 +167,12 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="school-reg-district" className="block text-xs font-bold text-slate-700 mb-1">
                 {language === 'mr' ? 'जिल्हा *' : 'District *'}
               </label>
               <input
+                id="school-reg-district"
+                name="district"
                 type="text"
                 required
                 value={district}
@@ -171,10 +181,12 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="school-reg-pincode" className="block text-xs font-bold text-slate-700 mb-1">
                 {language === 'mr' ? 'पिन कोड *' : 'PIN Code *'}
               </label>
               <input
+                id="school-reg-pincode"
+                name="pinCode"
                 type="text"
                 required
                 value={pinCode}
@@ -186,10 +198,12 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
 
           {/* Program Start Date */}
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label htmlFor="school-reg-start-date" className="block text-xs font-bold text-slate-700 mb-1">
               {language === 'mr' ? 'उपक्रमाची सुरवात दिनांक *' : 'Program Start Date *'}
             </label>
             <input
+              id="school-reg-start-date"
+              name="programStartDate"
               type="date"
               required
               value={programStartDate}
@@ -200,10 +214,12 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
 
           {/* School Representative */}
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label htmlFor="school-reg-rep-name" className="block text-xs font-bold text-slate-700 mb-1">
               {language === 'mr' ? 'शाळा/संस्थेच्या प्रतिनिधीचे नाव *' : 'School Representative Name *'}
             </label>
             <input
+              id="school-reg-rep-name"
+              name="representativeName"
               type="text"
               required
               placeholder={language === 'mr' ? 'उदा. पाटील मॅडम / जोशी सर' : 'e.g. Patil Madam'}
@@ -215,10 +231,12 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
 
           {/* Representative Contact */}
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label htmlFor="school-reg-rep-contact" className="block text-xs font-bold text-slate-700 mb-1">
               {language === 'mr' ? 'प्रतिनिधी संपर्क क्रमांक' : 'POC Contact Number'}
             </label>
             <input
+              id="school-reg-rep-contact"
+              name="representativeContact"
               type="tel"
               placeholder="+91 98220 00000"
               value={representativeContact}

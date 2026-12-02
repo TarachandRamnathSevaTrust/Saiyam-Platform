@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
   School,
@@ -20,14 +20,7 @@ import {
   calculateAssessmentScore,
 } from '@saiyam/shared';
 import { apiService } from '../lib/api';
-import {
-  INITIAL_USERS,
-  INITIAL_SCHOOLS,
-  INITIAL_STUDENTS,
-  INITIAL_ASSESSMENT_PAIRS,
-  INITIAL_SESSION_LOGS,
-  INITIAL_ORGANIZATIONS,
-} from '../lib/mockData';
+import { getCurrentFinancialYear, getAvailableFinancialYears } from '../lib/formatters';
 import { INITIAL_QUESTIONS } from '@saiyam/shared';
 
 interface AppContextType {
@@ -35,7 +28,6 @@ interface AppContextType {
   login: (user: UserProfile) => Promise<void>;
   logout: () => void;
   currentUser: UserProfile;
-  switchUser: (userId: string) => void;
   users: UserProfile[];
   refreshProfiles: () => Promise<UserProfile[]>;
   refreshData: () => Promise<void>;
@@ -111,6 +103,37 @@ const purgeObsoleteStorage = () => {
 };
 purgeObsoleteStorage();
 
+// Safe JSON localStorage reader (only hydrates cache when an active session flag is present)
+const readCachedSessionArray = <T,>(key: string): T[] => {
+  if (localStorage.getItem('saiyam_logged_in_v10') !== 'true') return [];
+  const saved = localStorage.getItem(key);
+  if (!saved) return [];
+  try {
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+};
+
+const SESSION_DATA_KEYS = [
+  'saiyam_logged_in_v10',
+  'saiyam_user_v10',
+  'saiyam_schools_v10',
+  'saiyam_students_v10',
+  'saiyam_assessment_pairs_v10',
+  'saiyam_session_logs_v10',
+  'saiyam_organizations_v10',
+  'saiyam_users_v10',
+  'saiyam_selected_school_v10',
+];
+
+const purgeSessionStorageKeys = () => {
+  for (const key of SESSION_DATA_KEYS) {
+    localStorage.removeItem(key);
+  }
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [users, setUsers] = useState<UserProfile[]>(() => {
     const saved = localStorage.getItem('saiyam_users_v10');
@@ -118,9 +141,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      } catch (e) {}
+      } catch (e) { }
     }
-    return INITIAL_USERS;
+    return [];
   });
 
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
@@ -135,7 +158,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const parsed = JSON.parse(saved);
           if (parsed?.id) return parsed;
-        } catch (e) {}
+        } catch (e) { }
       }
     }
     return {
@@ -148,23 +171,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   });
 
-  const logout = () => {
+  const isSigningOutRef = useRef(false);
+
+  const clearLocalSessionState = useCallback(() => {
     setIsLoggedIn(false);
-    // Securely purge all session & student PII from browser localStorage
-    const keysToPurge = [
-      'saiyam_logged_in_v10',
-      'saiyam_user_v10',
-      'saiyam_schools_v10',
-      'saiyam_students_v10',
-      'saiyam_assessment_pairs_v10',
-      'saiyam_session_logs_v10',
-      'saiyam_organizations_v10',
-      'saiyam_users_v10',
-      'saiyam_selected_school_v10',
-    ];
-    for (const key of keysToPurge) {
-      localStorage.removeItem(key);
-    }
+    purgeSessionStorageKeys();
+    setUsers([]);
+    setOrganizations([]);
+    setSchools([]);
     setStudents([]);
     setAssessmentPairs([]);
     setSessionLogs([]);
@@ -177,17 +191,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isActive: false,
       createdAt: '',
     });
-    if (apiService.isConnected()) {
-      apiService.signOut().catch(() => {});
+  }, []);
+
+  const logout = async () => {
+    isSigningOutRef.current = true;
+    clearLocalSessionState();
+    try {
+      if (apiService.isConnected()) {
+        await apiService.signOut();
+      }
+    } catch {
+      // ignore network error; local session is already cleared
+    } finally {
+      isSigningOutRef.current = false;
     }
   };
 
-  const availableFinancialYears = ['2025-26'];
-  const [financialYear, setFinancialYear] = useState<string>('2025-26');
+  const currentDefaultFY = getCurrentFinancialYear();
+  const [financialYear, setFinancialYear] = useState<string>(() => {
+    return localStorage.getItem('saiyam_fy_selected_v1') || currentDefaultFY;
+  });
 
   useEffect(() => {
-    localStorage.setItem('saiyam_fy_v10', '2025-26');
-  }, []);
+    localStorage.setItem('saiyam_fy_selected_v1', financialYear);
+  }, [financialYear]);
 
   const [language, setLanguage] = useState<'mr' | 'en'>(() => {
     return (localStorage.getItem('saiyam_lang_v10') as 'mr' | 'en') || 'en';
@@ -201,20 +228,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (saved) {
       try {
         return JSON.parse(saved);
-      } catch (e) {}
+      } catch (e) { }
     }
-    return INITIAL_ORGANIZATIONS;
+    return [];
   });
   const [selectedOrgFilter, setSelectedOrgFilter] = useState<string>('ALL');
 
   const [schools, setSchools] = useState<School[]>(() => {
     const saved = localStorage.getItem('saiyam_schools_v10');
-    return saved ? JSON.parse(saved) : INITIAL_SCHOOLS;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [selectedSchool, setSelectedSchool] = useState<School | null>(() => {
+    if (localStorage.getItem('saiyam_logged_in_v10') !== 'true') return null;
     const saved = localStorage.getItem('saiyam_selected_school_v10');
-    return saved ? JSON.parse(saved) : null;
+    if (!saved) return null;
+    try {
+      return JSON.parse(saved);
+    } catch (e) {
+      return null;
+    }
   });
 
   // Auto-select first school if none is active but schools exist
@@ -226,36 +259,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [students, setStudents] = useState<Student[]>(() => {
     const saved = localStorage.getItem('saiyam_students_v10');
-    return saved ? JSON.parse(saved) : INITIAL_STUDENTS;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [assessmentPairs, setAssessmentPairs] = useState<StudentAssessmentPair[]>(() => {
     const saved = localStorage.getItem('saiyam_assessment_pairs_v10');
-    return saved ? JSON.parse(saved) : INITIAL_ASSESSMENT_PAIRS;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [sessionLogs, setSessionLogs] = useState<SessionLog[]>(() => {
     const saved = localStorage.getItem('saiyam_session_logs_v10');
-    return saved ? JSON.parse(saved) : INITIAL_SESSION_LOGS;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [questions, setQuestions] = useState<Question[]>(INITIAL_QUESTIONS);
   const [curriculumModules, setCurriculumModules] = useState<CurriculumModule[]>(CURRICULUM_MODULES);
   const [curriculumSessions, setCurriculumSessions] = useState<CurriculumSession[]>(ALL_25_SESSIONS);
 
+  const availableFinancialYears = useMemo(
+    () =>
+      getAvailableFinancialYears([
+        ...schools.map((s) => s.financialYear),
+        ...students.map((st) => st.financialYear),
+        ...sessionLogs.map((l) => l.financialYear),
+      ]),
+    [schools, students, sessionLogs]
+  );
+
+  // Active write FY (never write 'ALL' onto a concrete database record)
+  const activeWriteFY = financialYear === 'ALL' ? getCurrentFinancialYear() : financialYear;
+
   // Auto-hydrate from Supabase PostgreSQL backend
   const hydrateFromBackend = useCallback(async () => {
-    if (!apiService.isConnected()) return;
+    if (!apiService.isConnected() || isSigningOutRef.current) return;
 
     try {
       // 1. Authenticate & cryptographically verify active session with Supabase Auth
       const activeAuthUser = await apiService.getCurrentSessionUser();
-      if (activeAuthUser) {
-        setCurrentUser(activeAuthUser);
-        setIsLoggedIn(true);
-        localStorage.setItem('saiyam_logged_in_v10', 'true');
-        localStorage.setItem('saiyam_user_v10', JSON.stringify(activeAuthUser));
+      if (isSigningOutRef.current) return;
+      if (!activeAuthUser) {
+        clearLocalSessionState();
+        return;
       }
+
+      setCurrentUser(activeAuthUser);
+      setIsLoggedIn(true);
+      localStorage.setItem('saiyam_logged_in_v10', 'true');
+      localStorage.setItem('saiyam_user_v10', JSON.stringify(activeAuthUser));
 
       const [
         backendOrgs,
@@ -279,7 +329,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         apiService.getAllAssessmentsWithResponses(),
       ]);
 
-      if (backendProfiles && backendProfiles.length > 0) {
+      if (isSigningOutRef.current) return;
+
+      if (backendProfiles !== null) {
         setUsers(backendProfiles);
         setCurrentUser((prev) => {
           if (!prev || !prev.id) return prev;
@@ -290,15 +342,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
 
-      if (backendOrgs && backendOrgs.length > 0) {
+      if (backendOrgs !== null) {
         setOrganizations(backendOrgs);
       }
 
-      if (backendSchools && backendSchools.length > 0) {
+      if (backendSchools !== null) {
         const resolvedSchools = backendSchools.map((s) => {
           const schoolLogs = (backendLogs || []).filter((l) => l.schoolId === s.id);
           const dynamicSessionsCount = new Set(schoolLogs.map((l) => l.sessionNumber)).size;
-          let updated = {
+          const updated = {
             ...s,
             completedSessionsCount: dynamicSessionsCount,
           };
@@ -332,18 +384,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return updated;
         });
         setSchools(resolvedSchools);
-        setSelectedSchool((prev) => {
-          if (!prev) return resolvedSchools[0];
-          const matched = resolvedSchools.find(
-            (s) =>
-              s.id === prev.id ||
-              s.name.trim().toLowerCase() === prev.name.trim().toLowerCase()
-          );
-          return matched || resolvedSchools[0];
-        });
+        if (resolvedSchools.length === 0) {
+          setSelectedSchool(null);
+        } else {
+          setSelectedSchool((prev) => {
+            if (!prev) return resolvedSchools[0];
+            const matched = resolvedSchools.find(
+              (s) =>
+                s.id === prev.id ||
+                s.name.trim().toLowerCase() === prev.name.trim().toLowerCase()
+            );
+            return matched || resolvedSchools[0];
+          });
+        }
       }
 
-      if (backendStudents && backendStudents.length > 0) {
+      if (backendStudents !== null) {
         setStudents(backendStudents);
 
         // Reconstruct assessment pairs for all students and papers from Supabase
@@ -361,58 +417,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
             const preTest: AssessmentRecord | undefined = preRec
               ? {
-                  id: preRec.id,
-                  studentId: preRec.studentId,
-                  studentName: student.fullName,
-                  bundleSequenceNo: student.bundleSequenceNo,
-                  paperType: preRec.paperType,
-                  phase: 'PRE',
-                  totalQuestions: preRec.totalQuestions,
-                  answeredCount: preRec.answeredCount,
-                  correctCount: preRec.correctCount,
-                  scorePercentage: preRec.scorePercentage,
-                  completedAt: preRec.completedAt,
-                  responses: preRec.responses.map((r, idx) => {
-                    const qNum =
-                      backendQuestions?.find((bq) => bq.id === r.questionId)?.questionNumber ||
-                      idx + 1;
-                    return {
-                      questionId: r.questionId,
-                      questionNumber: qNum,
-                      selectedOptionCode: r.selectedOptionCode,
-                      isCorrect: r.isCorrect,
-                      pointsAwarded: r.pointsAwarded,
-                    };
-                  }),
-                }
+                id: preRec.id,
+                studentId: preRec.studentId,
+                studentName: student.fullName,
+                bundleSequenceNo: student.bundleSequenceNo,
+                paperType: preRec.paperType,
+                phase: 'PRE',
+                totalQuestions: preRec.totalQuestions,
+                answeredCount: preRec.answeredCount,
+                correctCount: preRec.correctCount,
+                scorePercentage: preRec.scorePercentage,
+                completedAt: preRec.completedAt,
+                responses: preRec.responses.map((r, idx) => {
+                  const qNum =
+                    backendQuestions?.find((bq) => bq.id === r.questionId)?.questionNumber ||
+                    idx + 1;
+                  return {
+                    questionId: r.questionId,
+                    questionNumber: qNum,
+                    selectedOptionCode: r.selectedOptionCode,
+                    isCorrect: r.isCorrect,
+                    pointsAwarded: r.pointsAwarded,
+                  };
+                }),
+              }
               : undefined;
 
             const postTest: AssessmentRecord | undefined = postRec
               ? {
-                  id: postRec.id,
-                  studentId: postRec.studentId,
-                  studentName: student.fullName,
-                  bundleSequenceNo: student.bundleSequenceNo,
-                  paperType: postRec.paperType,
-                  phase: 'POST',
-                  totalQuestions: postRec.totalQuestions,
-                  answeredCount: postRec.answeredCount,
-                  correctCount: postRec.correctCount,
-                  scorePercentage: postRec.scorePercentage,
-                  completedAt: postRec.completedAt,
-                  responses: postRec.responses.map((r, idx) => {
-                    const qNum =
-                      backendQuestions?.find((bq) => bq.id === r.questionId)?.questionNumber ||
-                      idx + 1;
-                    return {
-                      questionId: r.questionId,
-                      questionNumber: qNum,
-                      selectedOptionCode: r.selectedOptionCode,
-                      isCorrect: r.isCorrect,
-                      pointsAwarded: r.pointsAwarded,
-                    };
-                  }),
-                }
+                id: postRec.id,
+                studentId: postRec.studentId,
+                studentName: student.fullName,
+                bundleSequenceNo: student.bundleSequenceNo,
+                paperType: postRec.paperType,
+                phase: 'POST',
+                totalQuestions: postRec.totalQuestions,
+                answeredCount: postRec.answeredCount,
+                correctCount: postRec.correctCount,
+                scorePercentage: postRec.scorePercentage,
+                completedAt: postRec.completedAt,
+                responses: postRec.responses.map((r, idx) => {
+                  const qNum =
+                    backendQuestions?.find((bq) => bq.id === r.questionId)?.questionNumber ||
+                    idx + 1;
+                  return {
+                    questionId: r.questionId,
+                    questionNumber: qNum,
+                    selectedOptionCode: r.selectedOptionCode,
+                    isCorrect: r.isCorrect,
+                    pointsAwarded: r.pointsAwarded,
+                  };
+                }),
+              }
               : undefined;
 
             let delta: number | undefined = undefined;
@@ -425,10 +481,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               pct =
                 preTest.scorePercentage > 0
                   ? Number(
-                      (((postTest.scorePercentage - preTest.scorePercentage) /
-                        preTest.scorePercentage) *
-                        100).toFixed(2)
-                    )
+                    (((postTest.scorePercentage - preTest.scorePercentage) /
+                      preTest.scorePercentage) *
+                      100).toFixed(2)
+                  )
                   : postTest.scorePercentage;
             } else if (preTest) {
               status = 'PRE_COMPLETED';
@@ -437,7 +493,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             allPairs.push({
               studentId: student.id,
               schoolId: student.schoolId,
-              schoolName: (backendSchools || schools).find((s) => s.id === student.schoolId)?.name,
+              schoolName: (backendSchools || []).find((s) => s.id === student.schoolId)?.name,
               financialYear: student.financialYear,
               studentName: student.fullName,
               bundleSequenceNo: student.bundleSequenceNo,
@@ -457,7 +513,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAssessmentPairs(allPairs);
       }
 
-      if (backendLogs && backendLogs.length > 0) {
+      if (backendLogs !== null) {
         setSessionLogs(backendLogs);
       }
 
@@ -475,15 +531,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err) {
       console.warn('Hydration from Supabase error:', err);
     }
-  }, []);
+  }, [clearLocalSessionState]);
 
-  // Responsive trigger: run on mount AND whenever user logs in
+  // Hydrate once on initial app mount (login() explicitly triggers hydration on sign-in)
   useEffect(() => {
     hydrateFromBackend();
-  }, [hydrateFromBackend, isLoggedIn]);
+  }, [hydrateFromBackend]);
 
   // Login handler: sets user and immediately awaits full backend hydration
   const login = async (user: UserProfile) => {
+    isSigningOutRef.current = false;
     setCurrentUser(user);
     setIsLoggedIn(true);
     localStorage.setItem('saiyam_logged_in_v10', 'true');
@@ -491,59 +548,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await hydrateFromBackend();
   };
 
-  // Sync state to versioned local storage (v10)
+  // Sync state to versioned local storage (v10) only while authenticated
   useEffect(() => {
+    if (!isLoggedIn) return;
     localStorage.setItem('saiyam_user_v10', JSON.stringify(currentUser));
-  }, [currentUser]);
+  }, [currentUser, isLoggedIn]);
 
   useEffect(() => {
+    if (!isLoggedIn) return;
     localStorage.setItem('saiyam_schools_v10', JSON.stringify(schools));
-  }, [schools]);
+  }, [schools, isLoggedIn]);
 
   useEffect(() => {
+    if (!isLoggedIn) return;
     localStorage.setItem('saiyam_selected_school_v10', JSON.stringify(selectedSchool));
-  }, [selectedSchool]);
+  }, [selectedSchool, isLoggedIn]);
 
   useEffect(() => {
+    if (!isLoggedIn) return;
     localStorage.setItem('saiyam_students_v10', JSON.stringify(students));
-  }, [students]);
+  }, [students, isLoggedIn]);
 
   useEffect(() => {
+    if (!isLoggedIn) return;
     localStorage.setItem('saiyam_assessment_pairs_v10', JSON.stringify(assessmentPairs));
-  }, [assessmentPairs]);
+  }, [assessmentPairs, isLoggedIn]);
 
   useEffect(() => {
+    if (!isLoggedIn) return;
     try {
       localStorage.setItem('saiyam_session_logs_v10', JSON.stringify(sessionLogs));
     } catch (e) {
       console.warn('LocalStorage quota limit reached for sessionLogs:', e);
     }
-  }, [sessionLogs]);
+  }, [sessionLogs, isLoggedIn]);
 
   useEffect(() => {
+    if (!isLoggedIn) return;
     localStorage.setItem('saiyam_organizations_v10', JSON.stringify(organizations));
-  }, [organizations]);
+  }, [organizations, isLoggedIn]);
 
   useEffect(() => {
+    if (!isLoggedIn) return;
     localStorage.setItem('saiyam_users_v10', JSON.stringify(users));
-  }, [users]);
-
-  const switchUser = (userId: string) => {
-    const user = users.find((u) => u.id === userId);
-    if (user) {
-      setCurrentUser(user);
-      setIsLoggedIn(true);
-      localStorage.setItem('saiyam_logged_in_v10', 'true');
-      localStorage.setItem('saiyam_user_v10', JSON.stringify(user));
-      setSelectedSchool(null);
-    }
-  };
+  }, [users, isLoggedIn]);
 
   const refreshProfiles = async (): Promise<UserProfile[]> => {
     if (!apiService.isConnected()) return users;
     try {
       const backendProfiles = await apiService.getProfiles();
-      if (backendProfiles && backendProfiles.length > 0) {
+      if (backendProfiles !== null) {
         setUsers(backendProfiles);
         setCurrentUser((prev) => {
           if (!prev || !prev.id) return prev;
@@ -646,6 +700,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setOrganizations((prev) =>
               prev.map((o) => (o.id === tempId ? persistedOrg : o))
             );
+            const coordId = persistedOrg.coordinatorUserId || '';
+            const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(coordId);
+            if (isUuid) {
+              updateUser(coordId, {
+                role: 'ORG_COORDINATOR',
+                organizationId: persistedOrg.id,
+                organizationCode: persistedOrg.code,
+              });
+            }
           }
         })
         .catch((err) => {
@@ -689,9 +752,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const tempId = `sch-${Date.now()}`;
+    const targetSchoolFY = resolvedSchoolData.financialYear || activeWriteFY;
     const newSchool: School = {
       ...resolvedSchoolData,
-      financialYear: resolvedSchoolData.financialYear || financialYear,
+      financialYear: targetSchoolFY,
       id: tempId,
       createdAt: new Date().toISOString().split('T')[0],
       totalStudentsCount: 0,
@@ -702,7 +766,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (apiService.isConnected()) {
       apiService
-        .createSchool(resolvedSchoolData)
+        .createSchool({ ...resolvedSchoolData, financialYear: targetSchoolFY })
         .then((persistedSchool) => {
           if (persistedSchool) {
             const finalSchool: School = {
@@ -737,10 +801,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const tempId = `st-${Date.now()}`;
+    const targetStudentFY = studentData.financialYear || currentSchool?.financialYear || activeWriteFY;
     const newStudent: Student = {
       ...studentData,
       schoolId: resolvedSchoolId,
-      financialYear: studentData.financialYear || financialYear,
+      financialYear: targetStudentFY,
       id: tempId,
       createdAt: new Date().toISOString().split('T')[0],
     };
@@ -763,7 +828,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (apiService.isConnected()) {
       apiService
-        .createStudent({ ...studentData, schoolId: resolvedSchoolId })
+        .createStudent({ ...studentData, schoolId: resolvedSchoolId, financialYear: targetStudentFY })
         .then((persistedStudent) => {
           if (persistedStudent) {
             setStudents((prev) =>
@@ -877,9 +942,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               pct =
                 pre.scorePercentage > 0
                   ? Number(
-                      (((post.scorePercentage - pre.scorePercentage) / pre.scorePercentage) *
-                        100).toFixed(2)
-                    )
+                    (((post.scorePercentage - pre.scorePercentage) / pre.scorePercentage) *
+                      100).toFixed(2)
+                  )
                   : post.scorePercentage;
             } else if (pre) {
               status = 'PRE_COMPLETED';
@@ -901,7 +966,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const post = phase === 'POST' ? assessmentRecord : undefined;
         const newPair: StudentAssessmentPair = {
           studentId,
-          financialYear: student?.financialYear || '2025-26',
+          financialYear: student?.financialYear || activeWriteFY,
           studentName: student?.fullName || 'Student',
           bundleSequenceNo: student?.bundleSequenceNo || 1,
           gender: student?.gender || 'MALE',
@@ -946,9 +1011,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const saveSessionLog = (logData: Omit<SessionLog, 'id' | 'createdAt'>) => {
-    const targetFY = logData.financialYear || financialYear;
+    const targetFY = logData.financialYear || activeWriteFY;
     const existingIndex = sessionLogs.findIndex(
-      (l) => l.schoolId === logData.schoolId && l.sessionNumber === logData.sessionNumber && (l.financialYear || financialYear) === targetFY
+      (l) => l.schoolId === logData.schoolId && l.sessionNumber === logData.sessionNumber && (l.financialYear || activeWriteFY) === targetFY
     );
 
     const newLog: SessionLog = {
@@ -960,7 +1025,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setSessionLogs((prev) => {
       const filtered = prev.filter(
-        (l) => !(l.schoolId === logData.schoolId && l.sessionNumber === logData.sessionNumber && (l.financialYear || financialYear) === targetFY)
+        (l) => !(l.schoolId === logData.schoolId && l.sessionNumber === logData.sessionNumber && (l.financialYear || activeWriteFY) === targetFY)
       );
       return [newLog, ...filtered];
     });
@@ -976,7 +1041,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 !(
                   l.schoolId === logData.schoolId &&
                   l.sessionNumber === logData.sessionNumber &&
-                  (l.financialYear || financialYear) === targetFY
+                  (l.financialYear || activeWriteFY) === targetFY
                 )
             ),
           ];
@@ -1000,7 +1065,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               !(
                 l.schoolId === logData.schoolId &&
                 l.sessionNumber === logData.sessionNumber &&
-                (l.financialYear || financialYear) === targetFY
+                (l.financialYear || activeWriteFY) === targetFY
               )
           ),
         ];
@@ -1021,8 +1086,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setSessionLogs((prev) =>
               prev.map((l) =>
                 l.schoolId === saved.schoolId &&
-                l.sessionNumber === saved.sessionNumber &&
-                (l.financialYear || financialYear) === (saved.financialYear || targetFY)
+                  l.sessionNumber === saved.sessionNumber &&
+                  (l.financialYear || activeWriteFY) === (saved.financialYear || targetFY)
                   ? saved
                   : l
               )
@@ -1038,9 +1103,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const exportToExcel = (schoolId?: string) => {
     const filteredPairs = schoolId
       ? assessmentPairs.filter((p) => {
-          const student = students.find((s) => s.id === p.studentId);
-          return student?.schoolId === schoolId;
-        })
+        const student = students.find((s) => s.id === p.studentId);
+        return student?.schoolId === schoolId;
+      })
       : assessmentPairs;
 
     const rows = formatRowsForExcelExport(filteredPairs, schools, students);
@@ -1062,12 +1127,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     attendanceRate:
       sessionLogs.length > 0
         ? Number(
-            (
-              sessionLogs.reduce((acc, l) => acc + l.totalAttendance, 0) /
-              Math.max(1, sessionLogs.length * 50) *
-              100
-            ).toFixed(1)
-          )
+          (
+            sessionLogs.reduce((acc, l) => acc + l.totalAttendance, 0) /
+            Math.max(1, sessionLogs.length * 50) *
+            100
+          ).toFixed(1)
+        )
         : 0,
   };
 
@@ -1078,7 +1143,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         login,
         logout,
         currentUser,
-        switchUser,
         users,
         refreshProfiles,
         refreshData: hydrateFromBackend,
