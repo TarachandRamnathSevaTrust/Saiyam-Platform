@@ -58,6 +58,21 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [toastKey, setToastKey] = useState<number>(0);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stepperCardRef = useRef<HTMLDivElement | null>(null);
+  const floatingBarRef = useRef<HTMLDivElement | null>(null);
+  const lastScrollYRef = useRef<number>(0);
+  const [showFloatingStudentBar, setShowFloatingStudentBar] = useState(false);
+  const [floatingTopOffset, setFloatingTopOffset] = useState(88);
+
+  // Release focus from any descendant inside the floating bar before hiding it
+  useEffect(() => {
+    if (!showFloatingStudentBar && floatingBarRef.current) {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && floatingBarRef.current.contains(activeEl)) {
+        activeEl.blur();
+      }
+    }
+  }, [showFloatingStudentBar]);
 
   // Student filter & search for easy navigation
   const [studentFilter, setStudentFilter] = useState<'ALL' | 'PENDING' | 'DONE'>('ALL');
@@ -238,6 +253,171 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
   const answeredCount = paperQuestions.filter((q) => Boolean(answers[q.id])).length;
   const currentPaperStats = getPaperStats(selectedPaper);
 
+  // Show floating student switcher when scrolling UP while scrolled past the inline stepper;
+  // hide immediately when scrolling DOWN or back at the top.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !activeStudent) {
+      setShowFloatingStudentBar(false);
+      return;
+    }
+
+    lastScrollYRef.current = window.scrollY;
+
+    const getStickyNavBottom = () => {
+      const headerEl = document.querySelector('header');
+      let bottom = headerEl ? headerEl.getBoundingClientRect().bottom : 0;
+      const nextSibling = headerEl?.nextElementSibling as HTMLElement | null;
+      if (nextSibling && nextSibling.offsetHeight > 0) {
+        const subRect = nextSibling.getBoundingClientRect();
+        if (subRect.bottom > bottom && subRect.top <= bottom + 4) {
+          bottom = subRect.bottom;
+        }
+      }
+      return Math.max(0, Math.round(bottom));
+    };
+
+    const handleScrollOrResize = () => {
+      const currentY = window.scrollY;
+      const topOffset = getStickyNavBottom();
+      setFloatingTopOffset((prev) => (prev !== topOffset ? topOffset : prev));
+
+      const stepperEl = stepperCardRef.current;
+      if (!stepperEl) {
+        setShowFloatingStudentBar(false);
+        lastScrollYRef.current = currentY;
+        return;
+      }
+
+      const stepperBottom = stepperEl.getBoundingClientRect().bottom;
+      const isPastStepper = stepperBottom <= topOffset + 4;
+
+      if (!isPastStepper) {
+        setShowFloatingStudentBar(false);
+        lastScrollYRef.current = currentY;
+        return;
+      }
+
+      const delta = currentY - lastScrollYRef.current;
+      if (delta < -6) {
+        setShowFloatingStudentBar(true);
+        lastScrollYRef.current = currentY;
+      } else if (delta > 6) {
+        setShowFloatingStudentBar(false);
+        lastScrollYRef.current = currentY;
+      }
+    };
+
+    handleScrollOrResize();
+    window.addEventListener('scroll', handleScrollOrResize, { passive: true });
+    window.addEventListener('resize', handleScrollOrResize, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScrollOrResize);
+      window.removeEventListener('resize', handleScrollOrResize);
+    };
+  }, [activeStudent?.id, selectedPaper, phase]);
+
+  const selectPhase = (nextPhase: 'PRE' | 'POST', scrollTop = false) => {
+    setPhase(nextPhase);
+    setSaveMessage(null);
+    if (scrollTop && typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const selectPaper = (nextPaper: PaperType, scrollTop = false) => {
+    setSelectedPaper(nextPaper);
+    setSaveMessage(null);
+    if (scrollTop && typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const paperOptions: { type: PaperType; numLabel: string; stats: { done: number; total: number } }[] = [
+    { type: 'MKMH', numLabel: language === 'mr' ? 'चाचणी १ • MKMH' : 'Paper 1 • MKMH', stats: mkmhStats },
+    { type: 'MMAT', numLabel: language === 'mr' ? 'चाचणी २ • MMAT' : 'Paper 2 • MMAT', stats: mmatStats },
+    { type: 'ERT', numLabel: language === 'mr' ? 'चाचणी ३ • ERT' : 'Paper 3 • ERT', stats: ertStats },
+  ];
+
+  const renderStudentStepperControls = (selectId: string) => {
+    if (!activeStudent) return null;
+    return (
+      <div className="flex items-center justify-between gap-2">
+        {/* Previous Student Button */}
+        <button
+          type="button"
+          disabled={!hasPrevStudent}
+          onClick={handlePrevStudent}
+          className={`inline-flex items-center justify-center space-x-1 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold border transition-colors shrink-0 ${
+            hasPrevStudent
+              ? 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer shadow-2xs'
+              : 'border-slate-200 bg-slate-50 text-slate-300 cursor-not-allowed'
+          }`}
+        >
+          <ChevronLeft className="w-4 h-4" />
+          <span className="hidden sm:inline">
+            {language === 'mr'
+              ? prevStudent
+                ? `S-${prevStudent.bundleSequenceNo}`
+                : 'मागील'
+              : prevStudent
+              ? `S-${prevStudent.bundleSequenceNo}`
+              : 'Prev'}
+          </span>
+        </button>
+
+        {/* Active Student Dropdown Jumper & Info */}
+        <div className="flex-1 min-w-0">
+          <select
+            id={selectId}
+            name={selectId}
+            aria-label={language === 'mr' ? 'विद्यार्थी निवडा' : 'Select Student'}
+            value={activeStudent.id}
+            onChange={(e) => goToStudent(e.target.value)}
+            className="w-full text-xs font-bold text-[#233d76] bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl py-2 px-2 text-center cursor-pointer truncate focus:ring-1 focus:ring-[#233d76]"
+          >
+            {schoolStudents.map((st, idx) => {
+              const pair = assessmentPairs.find(
+                (p) => p.studentId === st.id && p.paperType === selectedPaper
+              );
+              const record = phase === 'PRE' ? pair?.preTest : pair?.postTest;
+              const isDone = Boolean(record);
+              return (
+                <option key={st.id} value={st.id}>
+                  {idx + 1}. {isDone ? '✓ ' : '○ '}S-{st.bundleSequenceNo} : {st.fullName} (
+                  {st.gender === 'FEMALE' ? (language === 'mr' ? 'मुलगी' : 'F') : language === 'mr' ? 'मुलगा' : 'M'}) —{' '}
+                  {isDone ? `${record?.scorePercentage}%` : language === 'mr' ? 'शिल्लक' : 'Pending'}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        {/* Next Student Button */}
+        <button
+          type="button"
+          disabled={!hasNextStudent}
+          onClick={handleNextStudent}
+          className={`inline-flex items-center justify-center space-x-1 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold border transition-colors shrink-0 ${
+            hasNextStudent
+              ? 'border-slate-300 bg-white hover:bg-slate-50 text-[#233d76] cursor-pointer shadow-2xs font-extrabold'
+              : 'border-slate-200 bg-slate-50 text-slate-300 cursor-not-allowed'
+          }`}
+        >
+          <span className="hidden sm:inline">
+            {language === 'mr'
+              ? nextStudent
+                ? `S-${nextStudent.bundleSequenceNo}`
+                : 'पुढील'
+              : nextStudent
+              ? `S-${nextStudent.bundleSequenceNo}`
+              : 'Next'}
+          </span>
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      </div>
+    );
+  };
+
   if (!activeSchool) {
     return (
       <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center max-w-xl mx-auto shadow-2xs">
@@ -258,6 +438,78 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
 
   return (
     <div className="space-y-4 w-full">
+      {/* Scroll-Up Floating Student Switcher Header (auto-hides on scroll down) */}
+      {activeStudent && (
+        <div
+          ref={floatingBarRef}
+          style={{ top: `${floatingTopOffset}px` }}
+          inert={!showFloatingStudentBar}
+          className={`fixed inset-x-0 z-[19] px-3 sm:px-8 lg:px-10 pt-2 transition-all duration-200 ease-out pointer-events-none ${
+            showFloatingStudentBar ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0'
+          }`}
+        >
+          <div
+            className={`max-w-[1650px] mx-auto ${
+              showFloatingStudentBar ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
+          >
+            <div className="bg-white/95 backdrop-blur-md rounded-2xl border-2 border-[#233d76]/20 shadow-lg p-2 sm:p-2.5 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                {/* Quick Pre / Post Toggle */}
+                <div className="bg-slate-100 p-0.5 rounded-lg flex items-center space-x-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => selectPhase('PRE', true)}
+                    className={`px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all cursor-pointer ${
+                      phase === 'PRE'
+                        ? 'bg-[#233d76] text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'mr' ? 'पूर्व' : 'Pre'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectPhase('POST', true)}
+                    className={`px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all cursor-pointer ${
+                      phase === 'POST'
+                        ? 'bg-[#dfaf27] text-[#233d76] font-black shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'mr' ? 'उत्तर' : 'Post'}
+                  </button>
+                </div>
+
+                {/* Quick Paper Selector (MKMH / MMAT / ERT) */}
+                <div className="bg-slate-100 p-0.5 rounded-lg flex items-center space-x-0.5 shrink-0">
+                  {paperOptions.map((p) => (
+                    <button
+                      key={p.type}
+                      type="button"
+                      onClick={() => selectPaper(p.type, true)}
+                      className={`px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-extrabold transition-all cursor-pointer ${
+                        selectedPaper === p.type
+                          ? 'bg-[#233d76] text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {p.type}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Answered Count Pill */}
+                <span className="text-[10px] sm:text-[11px] font-extrabold text-[#233d76] bg-[#f0da9a]/50 border border-[#dfaf27]/40 px-2 py-0.5 rounded-full shrink-0 ml-auto sm:ml-0">
+                  {answeredCount}/{paperQuestions.length}
+                </span>
+              </div>
+              {renderStudentStepperControls('assessment-floating-student-select')}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Header & Prominent Active School Banner */}
       <ActiveSchoolBanner
         title={language === 'mr' ? 'विद्यार्थी चाचण्या नोंदणी (Pre / Post Tests)' : 'Pre & Post Assessments Entry'}
@@ -289,10 +541,7 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
         <div className="bg-slate-100 p-1 rounded-xl flex space-x-1">
           <button
             type="button"
-            onClick={() => {
-              setPhase('PRE');
-              setSaveMessage(null);
-            }}
+            onClick={() => selectPhase('PRE')}
             className={`flex-1 py-1.5 px-2 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center justify-center space-x-1.5 ${
               phase === 'PRE'
                 ? 'bg-[#233d76] text-white shadow-xs'
@@ -304,10 +553,7 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
           </button>
           <button
             type="button"
-            onClick={() => {
-              setPhase('POST');
-              setSaveMessage(null);
-            }}
+            onClick={() => selectPhase('POST')}
             className={`flex-1 py-1.5 px-2 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center justify-center space-x-1.5 ${
               phase === 'POST'
                 ? 'bg-[#dfaf27] text-[#233d76] font-black shadow-xs'
@@ -321,77 +567,27 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
 
         {/* Row 2: 3 Papers Pills with Live Counts */}
         <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedPaper('MKMH');
-              setSaveMessage(null);
-            }}
-            className={`py-2 px-1 rounded-xl text-center border transition-all cursor-pointer ${
-              selectedPaper === 'MKMH'
-                ? 'bg-[#233d76] text-white border-[#233d76] font-bold shadow-xs'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            <span className="block text-xs font-black truncate">
-              {language === 'mr' ? 'चाचणी १ • MKMH' : 'Paper 1 • MKMH'}
-            </span>
-            <span
-              className={`block text-[10px] ${
-                selectedPaper === 'MKMH' ? 'text-[#f0da9a]' : 'text-slate-500'
+          {paperOptions.map((paper) => (
+            <button
+              key={paper.type}
+              type="button"
+              onClick={() => selectPaper(paper.type)}
+              className={`py-2 px-1 rounded-xl text-center border transition-all cursor-pointer ${
+                selectedPaper === paper.type
+                  ? 'bg-[#233d76] text-white border-[#233d76] font-bold shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
               }`}
             >
-              {mkmhStats.done}/{mkmhStats.total} {language === 'mr' ? 'पूर्ण' : 'done'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedPaper('MMAT');
-              setSaveMessage(null);
-            }}
-            className={`py-2 px-1 rounded-xl text-center border transition-all cursor-pointer ${
-              selectedPaper === 'MMAT'
-                ? 'bg-[#233d76] text-white border-[#233d76] font-bold shadow-xs'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            <span className="block text-xs font-black truncate">
-              {language === 'mr' ? 'चाचणी २ • MMAT' : 'Paper 2 • MMAT'}
-            </span>
-            <span
-              className={`block text-[10px] ${
-                selectedPaper === 'MMAT' ? 'text-[#f0da9a]' : 'text-slate-500'
-              }`}
-            >
-              {mmatStats.done}/{mmatStats.total} {language === 'mr' ? 'पूर्ण' : 'done'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedPaper('ERT');
-              setSaveMessage(null);
-            }}
-            className={`py-2 px-1 rounded-xl text-center border transition-all cursor-pointer ${
-              selectedPaper === 'ERT'
-                ? 'bg-[#233d76] text-white border-[#233d76] font-bold shadow-xs'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            <span className="block text-xs font-black truncate">
-              {language === 'mr' ? 'चाचणी ३ • ERT' : 'Paper 3 • ERT'}
-            </span>
-            <span
-              className={`block text-[10px] ${
-                selectedPaper === 'ERT' ? 'text-[#f0da9a]' : 'text-slate-500'
-              }`}
-            >
-              {ertStats.done}/{ertStats.total} {language === 'mr' ? 'पूर्ण' : 'done'}
-            </span>
-          </button>
+              <span className="block text-xs font-black truncate">{paper.numLabel}</span>
+              <span
+                className={`block text-[10px] ${
+                  selectedPaper === paper.type ? 'text-[#f0da9a]' : 'text-slate-500'
+                }`}
+              >
+                {paper.stats.done}/{paper.stats.total} {language === 'mr' ? 'पूर्ण' : 'done'}
+              </span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -582,79 +778,11 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
           {activeStudent ? (
             <>
               {/* Sequential Student Navigation Stepper (With direct dropdown jumper) */}
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-2.5 sm:p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  {/* Previous Student Button */}
-                  <button
-                    type="button"
-                    disabled={!hasPrevStudent}
-                    onClick={handlePrevStudent}
-                    className={`inline-flex items-center justify-center space-x-1 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold border transition-colors shrink-0 ${
-                      hasPrevStudent
-                        ? 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer shadow-2xs'
-                        : 'border-slate-200 bg-slate-50 text-slate-300 cursor-not-allowed'
-                    }`}
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                    <span className="hidden sm:inline">
-                      {language === 'mr'
-                        ? prevStudent
-                          ? `S-${prevStudent.bundleSequenceNo}`
-                          : 'मागील'
-                        : prevStudent
-                        ? `S-${prevStudent.bundleSequenceNo}`
-                        : 'Prev'}
-                    </span>
-                  </button>
-
-                  {/* Active Student Dropdown Jumper & Info */}
-                  <div className="flex-1 min-w-0">
-                    <select
-                      id="assessment-active-student-select"
-                      name="activeStudentId"
-                      aria-label={language === 'mr' ? 'विद्यार्थी निवडा' : 'Select Student'}
-                      value={activeStudent.id}
-                      onChange={(e) => goToStudent(e.target.value)}
-                      className="w-full text-xs font-bold text-[#233d76] bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl py-2 px-2 text-center cursor-pointer truncate focus:ring-1 focus:ring-[#233d76]"
-                    >
-                      {schoolStudents.map((st, idx) => {
-                        const pair = assessmentPairs.find(
-                          (p) => p.studentId === st.id && p.paperType === selectedPaper
-                        );
-                        const record = phase === 'PRE' ? pair?.preTest : pair?.postTest;
-                        const isDone = Boolean(record);
-                        return (
-                          <option key={st.id} value={st.id}>
-                            {idx + 1}. {isDone ? '✓ ' : '○ '}S-{st.bundleSequenceNo} : {st.fullName} ({st.gender === 'FEMALE' ? (language === 'mr' ? 'मुलगी' : 'F') : (language === 'mr' ? 'मुलगा' : 'M')}) — {isDone ? `${record?.scorePercentage}%` : (language === 'mr' ? 'शिल्लक' : 'Pending')}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-
-                  {/* Next Student Button */}
-                  <button
-                    type="button"
-                    disabled={!hasNextStudent}
-                    onClick={handleNextStudent}
-                    className={`inline-flex items-center justify-center space-x-1 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold border transition-colors shrink-0 ${
-                      hasNextStudent
-                        ? 'border-slate-300 bg-white hover:bg-slate-50 text-[#233d76] cursor-pointer shadow-2xs font-extrabold'
-                        : 'border-slate-200 bg-slate-50 text-slate-300 cursor-not-allowed'
-                    }`}
-                  >
-                    <span className="hidden sm:inline">
-                      {language === 'mr'
-                        ? nextStudent
-                          ? `S-${nextStudent.bundleSequenceNo}`
-                          : 'पुढील'
-                        : nextStudent
-                        ? `S-${nextStudent.bundleSequenceNo}`
-                        : 'Next'}
-                    </span>
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
+              <div
+                ref={stepperCardRef}
+                className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-2.5 sm:p-3.5"
+              >
+                {renderStudentStepperControls('assessment-active-student-select')}
               </div>
 
               {/* Success Notification Alert */}

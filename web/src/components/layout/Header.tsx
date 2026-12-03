@@ -148,50 +148,52 @@ export const Header: React.FC = () => {
         </div>
       </div>
 
-      {/* Mobile Sub-Header: Only for Admins & Coordinators who need role/organization context */}
-      {(isTrustAdmin || isOrgCoordinator) && (
-        <div className="sm:hidden bg-[#1a2d57] border-t border-[#345396] px-3 py-1.5 flex items-center justify-between text-xs">
-          {/* Role Pill */}
-          <div className="flex items-center space-x-1.5 truncate max-w-[65%]">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
-            <span className="text-[11px] font-bold text-[#f0da9a] truncate">
-              {isTrustAdmin
-                ? language === 'mr' ? '👑 विश्वस्त' : '👑 Trust Admin'
-                : language === 'mr' ? `🏢 समन्वयक: ${currentUser.fullName}` : `🏢 Lead: ${currentUser.fullName}`}
+      {/* Mobile Sub-Header: Role Context + Financial Year Selector for all logged-in roles */}
+      <div className="sm:hidden bg-[#1a2d57] border-t border-[#345396] px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
+        {/* Role Pill */}
+        <div className="flex items-center space-x-1.5 truncate min-w-0">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+          <span className="text-[11px] font-bold text-[#f0da9a] truncate">
+            {isTrustAdmin
+              ? language === 'mr' ? '👑 विश्वस्त' : '👑 Trust Admin'
+              : isOrgCoordinator
+              ? language === 'mr' ? `🏢 समन्वयक: ${currentUser.fullName}` : `🏢 Lead: ${currentUser.fullName}`
+              : currentUser.role === 'FIELD_TRAINER'
+              ? `👤 ${currentUser.fullName}`
+              : (language === 'mr' ? '⏳ भूमिका बाकी' : '⏳ Role Pending')}
+          </span>
+          {currentOrg && (
+            <span className="text-[10px] text-slate-300 truncate font-normal">
+              [{formatOrgName(currentOrg, language)}]
             </span>
-            {currentOrg && (
-              <span className="text-[10px] text-slate-300 truncate font-normal">
-                [{formatOrgName(currentOrg, language)}]
-              </span>
-            )}
-          </div>
-
-          {/* Financial Year Selector (Mobile Badge) */}
-          <div
-            className="shrink-0 flex items-center space-x-1 text-[10px] font-black rounded-md border border-[#dfaf27]/60 bg-[#233d76] text-[#dfaf27] px-2 py-0.5"
-            title={language === 'mr' ? 'आर्थिक वर्ष निवडा' : 'Select Financial Year'}
-          >
-            <Calendar className="w-2.5 h-2.5 text-[#dfaf27] shrink-0" />
-            <select
-              id="header-fy-select-mobile"
-              name="financialYearMobile"
-              aria-label={language === 'mr' ? 'आर्थिक वर्ष निवडा' : 'Select Financial Year'}
-              value={financialYear}
-              onChange={(e) => setFinancialYear(e.target.value)}
-              className="bg-transparent text-[#dfaf27] font-black text-[10px] focus:outline-hidden cursor-pointer"
-            >
-              {availableFinancialYears.map((fy) => (
-                <option key={fy} value={fy} className="bg-[#1a2d57] text-white">
-                  FY {fy}
-                </option>
-              ))}
-              <option value="ALL" className="bg-[#1a2d57] text-white">
-                {language === 'mr' ? 'सर्व वर्षे' : 'All'}
-              </option>
-            </select>
-          </div>
+          )}
         </div>
-      )}
+
+        {/* Financial Year Selector (Mobile Badge) */}
+        <div
+          className="shrink-0 flex items-center space-x-1 text-[10px] font-black rounded-md border border-[#dfaf27]/60 bg-[#233d76] text-[#dfaf27] px-2 py-0.5"
+          title={language === 'mr' ? 'आर्थिक वर्ष निवडा' : 'Select Financial Year'}
+        >
+          <Calendar className="w-2.5 h-2.5 text-[#dfaf27] shrink-0" />
+          <select
+            id="header-fy-select-mobile"
+            name="financialYearMobile"
+            aria-label={language === 'mr' ? 'आर्थिक वर्ष निवडा' : 'Select Financial Year'}
+            value={financialYear}
+            onChange={(e) => setFinancialYear(e.target.value)}
+            className="bg-transparent text-[#dfaf27] font-black text-[10px] focus:outline-hidden cursor-pointer"
+          >
+            {availableFinancialYears.map((fy) => (
+              <option key={fy} value={fy} className="bg-[#1a2d57] text-white">
+                FY {fy}
+              </option>
+            ))}
+            <option value="ALL" className="bg-[#1a2d57] text-white">
+              {language === 'mr' ? 'सर्व वर्षे' : 'All'}
+            </option>
+          </select>
+        </div>
+      </div>
 
       {/* Coordinator Sub-Bar for NGO Coordinator */}
       {isOrgCoordinator && (

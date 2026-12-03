@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from './context/AppContext';
 import { Header } from './components/layout/Header';
 import { LoginPage } from './components/auth/LoginPage';
+import { matchesFinancialYear } from './lib/formatters';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { GovernancePanel } from './components/admin/GovernancePanel';
 import { PartnerCoordinatorDashboard } from './components/partner/PartnerCoordinatorDashboard';
@@ -20,10 +21,24 @@ import {
   ShieldCheck,
   AlertCircle,
   School as SchoolIcon,
+  RefreshCw,
+  Calendar,
 } from 'lucide-react';
 
 export const App: React.FC = () => {
-  const { isLoggedIn, currentUser, language, selectedSchool, schools = [], logout } = useApp();
+  const {
+    isLoggedIn,
+    currentUser,
+    language,
+    selectedSchool,
+    schools = [],
+    financialYear,
+    setFinancialYear,
+    isSyncing,
+    backendSyncError,
+    refreshData,
+    logout,
+  } = useApp();
 
   const isTrustAdmin = currentUser?.role === 'TRUST_ADMIN';
   const isOrgCoordinator = currentUser?.role === 'ORG_COORDINATOR';
@@ -277,6 +292,89 @@ export const App: React.FC = () => {
 
       {/* Main Content Viewport: Full Width with Generous Margins & Safe Area Bottom */}
       <main className="w-full max-w-[1650px] mx-auto px-3 sm:px-8 lg:px-10 py-4 sm:py-8 flex-1 pb-28 sm:pb-8">
+        {backendSyncError && (
+          <div className="mb-4 bg-rose-50 border border-rose-200 rounded-2xl p-3.5 sm:p-4 text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+            <div className="flex items-start sm:items-center space-x-2.5 text-xs sm:text-sm font-semibold">
+              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+              <span>{backendSyncError}</span>
+            </div>
+            <button
+              onClick={() => refreshData()}
+              disabled={isSyncing}
+              className="inline-flex items-center justify-center space-x-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer shrink-0 transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>{language === 'mr' ? 'पुन्हा प्रयत्न करा' : 'Retry Sync'}</span>
+            </button>
+          </div>
+        )}
+
+        {!backendSyncError && !isSyncing && (isTrustAdmin || isOrgCoordinator) && (() => {
+          const roleAllSchools = isOrgCoordinator
+            ? (schools || []).filter((s) => (s.organizationCode || '') === (currentUser.organizationCode || ''))
+            : schools || [];
+          const roleActiveFYSchools = roleAllSchools.filter((s) => matchesFinancialYear(s.financialYear, financialYear));
+          const otherYearsWithData = Array.from(
+            new Set(roleAllSchools.map((s) => s.financialYear || '2025-26'))
+          ).sort((a, b) => b.localeCompare(a));
+
+          if (financialYear !== 'ALL' && roleActiveFYSchools.length === 0 && roleAllSchools.length > 0) {
+            return (
+              <div className="mb-4 bg-[#f0da9a]/35 border border-[#dfaf27] rounded-2xl p-3.5 sm:p-4 text-[#233d76] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-start sm:items-center space-x-2.5 text-xs sm:text-sm font-bold">
+                  <Calendar className="w-5 h-5 text-[#233d76] shrink-0 mt-0.5 sm:mt-0" />
+                  <span>
+                    {language === 'mr'
+                      ? `FY ${financialYear} मध्ये अद्याप शाळा नाहीत, पण ${otherYearsWithData.join(', ')} मध्ये ${roleAllSchools.length} शाळा उपलब्ध आहेत.`
+                      : `No schools in FY ${financialYear}, but ${roleAllSchools.length} school(s) exist in ${otherYearsWithData.join(', ')}.`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {otherYearsWithData.map((fy) => (
+                    <button
+                      key={fy}
+                      onClick={() => setFinancialYear(fy)}
+                      className="bg-[#233d76] hover:bg-[#1a2d57] text-white text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer transition-colors"
+                    >
+                      {language === 'mr' ? `FY ${fy} पहा` : `View FY ${fy}`}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => setFinancialYear('ALL')}
+                    className="bg-white hover:bg-slate-50 border border-[#233d76]/30 text-[#233d76] text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer transition-colors"
+                  >
+                    {language === 'mr' ? 'सर्व वर्षे' : 'All Years'}
+                  </button>
+                </div>
+              </div>
+            );
+          }
+
+          if (roleAllSchools.length === 0) {
+            return (
+              <div className="mb-4 bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 text-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-start sm:items-center space-x-2.5 text-xs sm:text-sm font-semibold">
+                  <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5 sm:mt-0" />
+                  <span>
+                    {language === 'mr'
+                      ? 'सध्या डेटाबेसमधून ० शाळा मिळाल्या आहेत. इंटरनेट व RLS परवानग्या तपासा किंवा रिफ्रेश करा.'
+                      : '0 schools returned from database for this account. Check network or Supabase RLS permissions.'}
+                  </span>
+                </div>
+                <button
+                  onClick={() => refreshData()}
+                  className="inline-flex items-center justify-center space-x-1.5 bg-[#233d76] hover:bg-[#1a2d57] text-white text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer shrink-0 transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{language === 'mr' ? 'डेटा रिफ्रेश करा' : 'Refresh Data'}</span>
+                </button>
+              </div>
+            );
+          }
+
+          return null;
+        })()}
+
         {requiresSchool ? (
           <div className="space-y-4 w-full">
             <div className="bg-[#f0da9a]/40 border border-[#dfaf27] rounded-2xl p-4 sm:p-5 text-[#233d76] flex items-center space-x-3.5 shadow-2xs">

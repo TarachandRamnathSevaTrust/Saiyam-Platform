@@ -14,6 +14,7 @@ import {
   OrganizationCode,
   CurriculumModule,
   CurriculumSession,
+  SchoolDocument,
   CURRICULUM_MODULES,
   ALL_25_SESSIONS,
   formatRowsForExcelExport,
@@ -31,6 +32,8 @@ interface AppContextType {
   users: UserProfile[];
   refreshProfiles: () => Promise<UserProfile[]>;
   refreshData: () => Promise<void>;
+  isSyncing: boolean;
+  backendSyncError: string | null;
   addUser: (userData: Omit<UserProfile, 'id' | 'createdAt'>) => UserProfile;
   updateUser: (id: string, updates: Partial<UserProfile>) => void;
   deleteUser: (id: string) => void;
@@ -68,6 +71,9 @@ interface AppContextType {
   questions: Question[];
   curriculumModules: CurriculumModule[];
   curriculumSessions: CurriculumSession[];
+  schoolDocuments: SchoolDocument[];
+  syncSchoolDocument: (doc: SchoolDocument) => void;
+  removeSchoolDocumentLocal: (schoolId: string, docType: string) => void;
 }
 
 // Ensure singleton Context across Vite HMR updates to prevent "useApp must be used within an AppProvider"
@@ -83,15 +89,14 @@ const purgeObsoleteStorage = () => {
     for (const key of keys) {
       if (key.startsWith('saiyam_')) {
         const val = localStorage.getItem(key) || '';
-        // If not on current schema namespace v10, or contains any legacy mock names
+        const isAllowedVersionedKey = key.endsWith('_v10') || key === 'saiyam_fy_selected_v1';
+        // Preserve active v10 session keys & saved FY selection; purge only obsolete keys or legacy mock names
         if (
-          !key.endsWith('_v10') ||
+          !isAllowedVersionedKey ||
           val.includes('Kadolkar') ||
           val.includes('Anagha') ||
           val.includes('u-trainer-trst') ||
-          val.includes('u-field-trainer') ||
-          val.includes('JPIP') ||
-          val.includes('VOPA')
+          val.includes('u-field-trainer')
         ) {
           localStorage.removeItem(key);
         }
@@ -172,9 +177,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const isSigningOutRef = useRef(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [backendSyncError, setBackendSyncError] = useState<string | null>(null);
 
   const clearLocalSessionState = useCallback(() => {
     setIsLoggedIn(false);
+    setIsSyncing(false);
+    setBackendSyncError(null);
     purgeSessionStorageKeys();
     setUsers([]);
     setOrganizations([]);
@@ -182,6 +191,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStudents([]);
     setAssessmentPairs([]);
     setSessionLogs([]);
+    setSchoolDocuments([]);
     setSelectedSchool(null);
     setCurrentUser({
       id: '',
@@ -275,6 +285,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [questions, setQuestions] = useState<Question[]>(INITIAL_QUESTIONS);
   const [curriculumModules, setCurriculumModules] = useState<CurriculumModule[]>(CURRICULUM_MODULES);
   const [curriculumSessions, setCurriculumSessions] = useState<CurriculumSession[]>(ALL_25_SESSIONS);
+  const [schoolDocuments, setSchoolDocuments] = useState<SchoolDocument[]>([]);
+
+  const syncSchoolDocument = useCallback((doc: SchoolDocument) => {
+    setSchoolDocuments((prev) => [
+      ...prev.filter((d) => !(d.schoolId === doc.schoolId && d.documentType === doc.documentType)),
+      doc,
+    ]);
+  }, []);
+
+  const removeSchoolDocumentLocal = useCallback((schoolId: string, docType: string) => {
+    setSchoolDocuments((prev) =>
+      prev.filter((d) => !(d.schoolId === schoolId && d.documentType === docType))
+    );
+  }, []);
 
   const availableFinancialYears = useMemo(
     () =>
@@ -291,8 +315,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Auto-hydrate from Supabase PostgreSQL backend
   const hydrateFromBackend = useCallback(async () => {
-    if (!apiService.isConnected() || isSigningOutRef.current) return;
+    if (isSigningOutRef.current) return;
+    if (!apiService.isConnected()) {
+      setBackendSyncError('Supabase connection is not configured in this build.');
+      return;
+    }
 
+    setIsSyncing(true);
+    setBackendSyncError(null);
     try {
       // 1. Authenticate & cryptographically verify active session with Supabase Auth
       const activeAuthUser = await apiService.getCurrentSessionUser();
@@ -317,6 +347,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         backendSessions,
         backendQuestions,
         backendAssessments,
+        backendSchoolDocs,
       ] = await Promise.all([
         apiService.getOrganizations(),
         apiService.getSchools(),
@@ -327,9 +358,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         apiService.getCurriculumSessions(),
         apiService.getQuestions(),
         apiService.getAllAssessmentsWithResponses(),
+        apiService.getAllSchoolDocumentsSummary(),
       ]);
 
       if (isSigningOutRef.current) return;
+
+      const failedFeeds: string[] = [];
+      if (backendOrgs === null) failedFeeds.push('organizations');
+      if (backendSchools === null) failedFeeds.push('schools');
+      if (backendLogs === null) failedFeeds.push('session_logs');
+      if (backendProfiles === null) failedFeeds.push('profiles');
+      if (backendStudents === null) failedFeeds.push('students');
+      if (backendAssessments === null) failedFeeds.push('assessments');
+      if (backendSchoolDocs === null) failedFeeds.push('school_documents');
+
+      if (failedFeeds.length > 0) {
+        setBackendSyncError(
+          `Could not load live database records (${failedFeeds.join(', ')}). Check internet connectivity or Supabase RLS policies.`
+        );
+      }
 
       if (backendProfiles !== null) {
         setUsers(backendProfiles);
@@ -528,8 +575,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (backendQuestions && backendQuestions.length > 0) {
         setQuestions(backendQuestions);
       }
-    } catch (err) {
+
+      if (backendSchoolDocs !== null) {
+        setSchoolDocuments(backendSchoolDocs);
+      }
+    } catch (err: any) {
       console.warn('Hydration from Supabase error:', err);
+      setBackendSyncError(err?.message || 'Unable to sync live data from Supabase.');
+    } finally {
+      setIsSyncing(false);
     }
   }, [clearLocalSessionState]);
 
@@ -752,7 +806,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const tempId = `sch-${Date.now()}`;
-    const targetSchoolFY = resolvedSchoolData.financialYear || activeWriteFY;
+    const targetSchoolFY =
+      resolvedSchoolData.financialYear && resolvedSchoolData.financialYear !== 'ALL'
+        ? resolvedSchoolData.financialYear
+        : activeWriteFY;
     const newSchool: School = {
       ...resolvedSchoolData,
       financialYear: targetSchoolFY,
@@ -1146,6 +1203,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         users,
         refreshProfiles,
         refreshData: hydrateFromBackend,
+        isSyncing,
+        backendSyncError,
         addUser,
         updateUser,
         deleteUser,
@@ -1178,6 +1237,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         questions,
         curriculumModules,
         curriculumSessions,
+        schoolDocuments,
+        syncSchoolDocument,
+        removeSchoolDocumentLocal,
       }}
     >
       {children}

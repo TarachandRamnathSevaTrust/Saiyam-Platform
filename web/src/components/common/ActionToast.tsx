@@ -27,7 +27,7 @@ export const ActionToast: React.FC<ActionToastProps> = ({
       key={flashKey}
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 right-4 left-4 sm:left-auto sm:max-w-md z-50 bg-emerald-700 text-white border-2 border-[#dfaf27] rounded-2xl p-3.5 sm:p-4 shadow-2xl flex items-center justify-between gap-3 animate-toast-flash"
+      className="fixed bottom-20 sm:bottom-5 right-3 left-3 sm:left-auto sm:right-6 sm:max-w-md z-50 bg-emerald-700 text-white border-2 border-[#dfaf27] rounded-2xl p-3.5 sm:p-4 shadow-2xl flex items-center justify-between gap-3 animate-toast-flash"
     >
       <div className="flex items-center space-x-2.5 min-w-0">
         <div className="w-8 h-8 rounded-xl bg-emerald-600 border border-emerald-400/50 flex items-center justify-center shrink-0">

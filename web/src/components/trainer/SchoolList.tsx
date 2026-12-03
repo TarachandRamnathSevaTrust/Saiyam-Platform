@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { SchoolRegistrationModal } from './SchoolRegistrationModal';
 import { AdminSupervisionTables } from '../admin/AdminSupervisionTables';
+import { PendingDot } from '../common/PendingDot';
 import {
   Building2,
   Plus,
@@ -19,7 +20,15 @@ interface Props {
 }
 
 export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
-  const { schools, selectedSchool, setSelectedSchool, language, currentUser, sessionLogs } = useApp();
+  const {
+    schools,
+    selectedSchool,
+    setSelectedSchool,
+    language,
+    currentUser,
+    sessionLogs,
+    schoolDocuments,
+  } = useApp();
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const isTrustAdmin = currentUser.role === 'TRUST_ADMIN';
@@ -136,31 +145,33 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
                 {/* School Card Header */}
                 <div
                   onClick={() => setSelectedSchool(school)}
-                  className="p-5 bg-gradient-to-r from-slate-50 to-white flex items-center justify-between cursor-pointer border-b border-slate-100"
+                  className="p-4 sm:p-5 bg-gradient-to-r from-slate-50 to-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer border-b border-slate-100"
                 >
-                  <div className="flex items-center space-x-3.5">
-                    <div className="w-11 h-11 rounded-xl bg-[#233d76] text-white flex items-center justify-center font-bold text-base shadow-2xs">
+                  <div className="flex items-start sm:items-center space-x-3 min-w-0">
+                    <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#233d76] text-white flex items-center justify-center font-bold text-base shadow-2xs shrink-0">
                       <Building2 className="w-5 h-5 text-[#dfaf27]" />
                     </div>
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <h3 className="font-bold text-base text-slate-900 trust-heading">{school.name}</h3>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        <h3 className="font-bold text-base text-slate-900 trust-heading leading-snug break-words">
+                          {school.name}
+                        </h3>
                         {school.organizationCode && (
-                          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-[#233d76]/10 text-[#233d76]">
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-[#233d76]/10 text-[#233d76] shrink-0">
                             {school.organizationCode}
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center text-xs text-slate-500 space-x-2 mt-0.5">
-                        <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                        <span>
+                      <div className="flex items-start sm:items-center text-xs text-slate-500 space-x-1.5 mt-1">
+                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5 sm:mt-0" />
+                        <span className="break-words">
                           {school.village}, {school.district} • {language === 'mr' ? 'पिन:' : 'PIN:'} {school.pinCode}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="text-right">
+                  <div className="flex items-center justify-between sm:flex-col sm:items-end gap-2 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
                     {(() => {
                       const distinctSessionsCount = new Set(
                         (sessionLogs || [])
@@ -170,7 +181,7 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
                       const count = distinctSessionsCount || school.completedSessionsCount || 0;
                       return (
                         <span
-                          className={`text-xs font-bold px-2.5 py-1 rounded-full border transition-colors ${
+                          className={`text-xs font-bold px-2.5 py-1 rounded-full border transition-colors whitespace-nowrap ${
                             count > 0
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                               : 'bg-[#f0da9a]/60 text-[#233d76] border-[#dfaf27]/40'
@@ -180,14 +191,14 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
                         </span>
                       );
                     })()}
-                    <span className="text-[11px] text-slate-400 block mt-1">
+                    <span className="text-[11px] text-slate-500 font-medium truncate max-w-[160px] sm:max-w-none">
                       {language === 'mr' ? 'प्रतिनिधी:' : 'POC:'} {school.representativeName}
                     </span>
                   </div>
                 </div>
 
                 {/* 3 Core Field Training Activity Buttons */}
-                <div className="p-4 bg-white grid grid-cols-3 gap-2.5 sm:gap-3">
+                <div className="p-3 sm:p-4 bg-white grid grid-cols-3 gap-2 sm:gap-3">
                   <button
                     onClick={() => {
                       setSelectedSchool(school);
@@ -244,37 +255,78 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
                 </div>
 
                 {/* Dedicated School Documents & Seal Action Bar */}
-                <div className="px-4 pb-4 bg-white">
-                  <button
-                    onClick={() => {
-                      setSelectedSchool(school);
-                      onNavigateToTab?.('DOCUMENTS');
-                    }}
-                    className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-50/80 hover:bg-[#f0da9a]/30 border border-slate-200 hover:border-[#dfaf27] transition-all cursor-pointer group shadow-2xs"
-                  >
-                    <div className="flex items-center space-x-2.5 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-[#dfaf27]/25 text-[#233d76] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                        <FileText className="w-4 h-4 text-[#233d76]" />
-                      </div>
-                      <div className="text-left truncate">
-                        <span className="text-xs font-bold text-slate-900 block truncate">
-                          {language === 'mr'
-                            ? 'शाळा कागदपत्रे व अधिकृत शिक्का'
-                            : 'School Documents & Official Seal'}
-                        </span>
-                        <span className="text-[10px] text-slate-500 block truncate">
-                          {language === 'mr'
-                            ? 'मुख्याध्यापक संमती पत्र व अंतिम लॉगबुक शिक्का'
-                            : 'HM Permission Letter & Stamped Logbook'}
-                        </span>
-                      </div>
+                {(() => {
+                  const schoolDocs = schoolDocuments.filter((d) => d.schoolId === school.id);
+                  const hasLetter = schoolDocs.some((d) => d.documentType === 'REQUEST_LETTER');
+                  const hasStamp = schoolDocs.some((d) => d.documentType === 'STAMPED_COMPLETION_SHEET');
+                  const docsCount = (hasLetter ? 1 : 0) + (hasStamp ? 1 : 0);
+                  const isMissingRequiredDocs = docsCount < 2;
+
+                  return (
+                    <div className="px-3 sm:px-4 pb-4 bg-white">
+                      <button
+                        onClick={() => {
+                          setSelectedSchool(school);
+                          onNavigateToTab?.('DOCUMENTS');
+                        }}
+                        className={`w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:p-3.5 rounded-xl border transition-all cursor-pointer group shadow-2xs ${
+                          isMissingRequiredDocs
+                            ? 'bg-rose-50/40 hover:bg-rose-50 border-rose-200 hover:border-rose-400'
+                            : 'bg-slate-50/80 hover:bg-[#f0da9a]/30 border-slate-200 hover:border-[#dfaf27]'
+                        }`}
+                      >
+                        <div className="flex items-start sm:items-center space-x-2.5 min-w-0 w-full sm:w-auto">
+                          <div className="relative w-9 h-9 rounded-lg bg-[#dfaf27]/25 text-[#233d76] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                            <FileText className="w-4 h-4 text-[#233d76]" />
+                            {isMissingRequiredDocs && (
+                              <PendingDot title={language === 'mr' ? 'कागदपत्रे अपलोड बाकी' : 'Required documents pending'} />
+                            )}
+                          </div>
+                          <div className="text-left min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2 w-full">
+                              <span className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
+                                {language === 'mr'
+                                  ? 'शाळा कागदपत्रे व अधिकृत शिक्का'
+                                  : 'School Documents & Official Seal'}
+                              </span>
+                              {isMissingRequiredDocs && (
+                                <span className="inline-flex items-center space-x-1 text-[10px] font-extrabold text-rose-700 bg-rose-100 border border-rose-200 px-2 py-0.5 rounded-full shrink-0 ml-auto">
+                                  <PendingDot placement="inline" />
+                                  <span>{language === 'mr' ? 'अपलोड बाकी' : 'Required'}</span>
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-slate-500 block mt-0.5 leading-snug">
+                              {language === 'mr'
+                                ? 'मुख्याध्यापक संमती पत्र व अंतिम लॉगबुक शिक्का'
+                                : 'HM Permission Letter & Stamped Logbook'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div
+                          className={`w-full sm:w-auto flex items-center justify-center space-x-1.5 shrink-0 text-xs font-extrabold px-3 py-2 sm:py-1.5 rounded-lg border whitespace-nowrap ${
+                            isMissingRequiredDocs
+                              ? 'text-rose-700 bg-white border-rose-300 group-hover:border-rose-500'
+                              : 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                          }`}
+                        >
+                          {isMissingRequiredDocs && <PendingDot placement="inline" />}
+                          <span>
+                            {isMissingRequiredDocs
+                              ? language === 'mr'
+                                ? `कागदपत्रे अपलोड (${docsCount}/२)`
+                                : `Upload Docs (${docsCount}/2)`
+                              : language === 'mr'
+                              ? 'पूर्ण (२/२)'
+                              : '2/2 Uploaded ✓'}
+                          </span>
+                          <span className={isMissingRequiredDocs ? 'text-rose-600' : 'text-emerald-600'}>→</span>
+                        </div>
+                      </button>
                     </div>
-                    <div className="flex items-center space-x-1.5 shrink-0 text-xs font-extrabold text-[#233d76] bg-white px-2.5 py-1 rounded-lg border border-slate-200 group-hover:border-[#dfaf27]">
-                      <span>{language === 'mr' ? 'कागदपत्रे' : 'Docs'}</span>
-                      <span className="text-[#dfaf27]">→</span>
-                    </div>
-                  </button>
-                </div>
+                  );
+                })()}
               </div>
             );
           })}

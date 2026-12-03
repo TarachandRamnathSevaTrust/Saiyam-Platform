@@ -34,7 +34,7 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
 
     addSchool({
       name: name.trim(),
-      financialYear,
+      financialYear: financialYear === 'ALL' ? undefined : financialYear,
       organizationCode,
       village: village.trim(),
       taluka: taluka.trim(),

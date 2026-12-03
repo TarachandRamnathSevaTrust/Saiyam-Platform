@@ -3,6 +3,8 @@ import { useApp } from '../../context/AppContext';
 import { apiService } from '../../lib/api';
 import { getCurrentFinancialYear } from '../../lib/formatters';
 import { ActiveSchoolBanner } from './ActiveSchoolBanner';
+import { ActionToast } from '../common/ActionToast';
+import { PendingDot } from '../common/PendingDot';
 import { SchoolDocument } from '@saiyam/shared';
 import {
   FileCheck,
@@ -24,7 +26,15 @@ interface Props {
 }
 
 export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
-  const { selectedSchool, setSelectedSchool, schools, language, currentUser } = useApp();
+  const {
+    selectedSchool,
+    setSelectedSchool,
+    schools,
+    language,
+    currentUser,
+    syncSchoolDocument,
+    removeSchoolDocumentLocal,
+  } = useApp();
 
   const isTrustAdmin = currentUser.role === 'TRUST_ADMIN';
 
@@ -41,6 +51,16 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [uploadingType, setUploadingType] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<SchoolDocument | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastKey, setToastKey] = useState(0);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const triggerToast = (msg: string) => {
+    setToastMsg(msg);
+    setToastKey((k) => k + 1);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3500);
+  };
 
   // Hidden native file input references (triggers real file selector!)
   const requestLetterInputRef = useRef<HTMLInputElement>(null);
@@ -165,10 +185,11 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
         ...prev.filter((d) => d.documentType !== docType),
         newDoc,
       ]);
+      syncSchoolDocument(newDoc);
 
       // Sync to Supabase
       if (apiService.isConnected()) {
-        await apiService.saveSchoolDocument({
+        const persisted = await apiService.saveSchoolDocument({
           schoolId: activeSchool.id,
           financialYear: activeSchool.financialYear || getCurrentFinancialYear(),
           documentType: docType,
@@ -177,7 +198,15 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
           fileSizeBytes: file.size,
           uploadedBy: currentUser.id,
         });
+        if (persisted) {
+          syncSchoolDocument(persisted);
+        }
       }
+      triggerToast(
+        language === 'mr'
+          ? `${defaultTitle} यशस्वीरित्या अपलोड झाले!`
+          : `${defaultTitle} uploaded successfully!`
+      );
     } catch (err) {
       console.warn('Failed to upload document:', err);
       alert(language === 'mr' ? 'कागदपत्र अपलोड अयशस्वी.' : 'Document upload failed.');
@@ -199,10 +228,14 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
     if (!window.confirm(confirmMsg)) return;
 
     setDocuments((prev) => prev.filter((d) => d.documentType !== docType));
+    removeSchoolDocumentLocal(activeSchool.id, docType);
 
     if (apiService.isConnected()) {
       await apiService.deleteSchoolDocument(activeSchool.id, docType);
     }
+    triggerToast(
+      language === 'mr' ? 'कागदपत्र काढून टाकले.' : 'Document removed.'
+    );
   };
 
   const letterDoc = documents.find((d) => d.documentType === 'REQUEST_LETTER');
@@ -321,20 +354,32 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
           {/* Document 1: Principal Request Letter */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs flex flex-col justify-between">
             <div>
-              <div className="flex items-center space-x-3 mb-4">
-                <div className="w-10 h-10 rounded-xl bg-[#233d76]/10 text-[#233d76] flex items-center justify-center font-bold shrink-0">
-                  <FileText className="w-5 h-5 text-[#233d76]" />
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center space-x-3">
+                  <div className="relative w-10 h-10 rounded-xl bg-[#233d76]/10 text-[#233d76] flex items-center justify-center font-bold shrink-0">
+                    <FileText className="w-5 h-5 text-[#233d76]" />
+                    {!letterDoc && (
+                      <PendingDot title={language === 'mr' ? 'अपलोड आवश्यक' : 'Upload required'} />
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {language === 'mr' ? '१. मुख्याध्यापक विनंती पत्र' : '1. Principal Request Letter'}
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      {language === 'mr'
+                        ? 'मुख्याध्यापकांची स्वाक्षरी असलेले पत्र'
+                        : 'Signed permission letter from Principal'}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    {language === 'mr' ? '१. मुख्याध्यापक विनंती पत्र' : '1. Principal Request Letter'}
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    {language === 'mr'
-                      ? 'मुख्याध्यापकांची स्वाक्षरी असलेले पत्र'
-                      : 'Signed permission letter from Principal'}
-                  </p>
-                </div>
+
+                {!letterDoc && (
+                  <span className="inline-flex items-center space-x-1 text-[10px] font-extrabold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full shrink-0">
+                    <PendingDot placement="inline" />
+                    <span>{language === 'mr' ? 'आवश्यक' : 'Required'}</span>
+                  </span>
+                )}
               </div>
 
               {letterDoc ? (
@@ -460,20 +505,32 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
           {/* Document 2: Stamped Completion Sheet */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs flex flex-col justify-between">
             <div>
-              <div className="flex items-center space-x-3 mb-4">
-                <div className="w-10 h-10 rounded-xl bg-[#dfaf27]/20 text-[#233d76] flex items-center justify-center font-bold shrink-0">
-                  <FileCheck className="w-5 h-5 text-[#233d76]" />
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center space-x-3">
+                  <div className="relative w-10 h-10 rounded-xl bg-[#dfaf27]/20 text-[#233d76] flex items-center justify-center font-bold shrink-0">
+                    <FileCheck className="w-5 h-5 text-[#233d76]" />
+                    {!stampDoc && (
+                      <PendingDot title={language === 'mr' ? 'अपलोड आवश्यक' : 'Upload required'} />
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {language === 'mr' ? '२. मुख्याध्यापकांची सही व शिक्का' : '2. Official School Seal & Sign'}
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      {language === 'mr'
+                        ? 'नोंद वहीच्या शेवटच्या पानावरील शिक्का'
+                        : 'Final logbook page with official seal'}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    {language === 'mr' ? '२. मुख्याध्यापकांची सही व शिक्का' : '2. Official School Seal & Sign'}
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    {language === 'mr'
-                      ? 'नोंद वहीच्या शेवटच्या पानावरील शिक्का'
-                      : 'Final logbook page with official seal'}
-                  </p>
-                </div>
+
+                {!stampDoc && (
+                  <span className="inline-flex items-center space-x-1 text-[10px] font-extrabold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full shrink-0">
+                    <PendingDot placement="inline" />
+                    <span>{language === 'mr' ? 'आवश्यक' : 'Required'}</span>
+                  </span>
+                )}
               </div>
 
               {stampDoc ? (
@@ -655,6 +712,11 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
           </div>
         </div>
       )}
+      <ActionToast
+        message={toastMsg}
+        flashKey={toastKey}
+        onDismiss={() => setToastMsg(null)}
+      />
     </div>
   );
 };

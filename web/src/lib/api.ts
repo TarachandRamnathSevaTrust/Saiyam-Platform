@@ -1146,6 +1146,36 @@ export const apiService = {
   // ============================================================================
   // SCHOOL DOCUMENTS (शाळा कागदपत्रे - मुख्याध्यापक विनंती पत्र, सही व शिक्का)
   // ============================================================================
+  async getAllSchoolDocumentsSummary(): Promise<SchoolDocument[] | null> {
+    if (!supabase) return null;
+    try {
+      const { data, error } = await supabase
+        .from('school_documents')
+        .select('id, school_id, financial_year, document_type, title, file_size_bytes, uploaded_by, uploaded_at')
+        .order('uploaded_at', { ascending: false });
+
+      if (error) {
+        console.warn('Supabase fetch all school_documents summary error:', error);
+        return null;
+      }
+
+      return (data || []).map((d: any) => ({
+        id: d.id,
+        schoolId: d.school_id,
+        financialYear: d.financial_year,
+        documentType: d.document_type,
+        title: d.title,
+        fileUrl: '',
+        fileSizeBytes: d.file_size_bytes,
+        uploadedBy: d.uploaded_by,
+        uploadedAt: d.uploaded_at,
+      }));
+    } catch (err) {
+      console.warn('Supabase getAllSchoolDocumentsSummary error:', err);
+      return null;
+    }
+  },
+
   async getSchoolDocuments(schoolId: string): Promise<SchoolDocument[] | null> {
     if (!supabase) return null;
     try {

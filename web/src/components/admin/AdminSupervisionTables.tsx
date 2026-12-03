@@ -101,12 +101,12 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
   return (
     <div className="space-y-4 w-full">
       {/* Simple Sub-Tabs */}
-      <div className="bg-white p-3 rounded-xl border border-slate-200 flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center space-x-1 sm:space-x-2">
+      <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="grid grid-cols-3 sm:flex sm:items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => handleTabChange('SCHOOLS')}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            className={`px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer text-center ${
               activeTab === 'SCHOOLS'
                 ? 'bg-[#233d76] text-white'
                 : 'text-slate-600 hover:bg-slate-100'
@@ -118,7 +118,7 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
           <button
             type="button"
             onClick={() => handleTabChange('TRAINERS')}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            className={`px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer text-center ${
               activeTab === 'TRAINERS'
                 ? 'bg-[#233d76] text-white'
                 : 'text-slate-600 hover:bg-slate-100'
@@ -132,7 +132,7 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
           <button
             type="button"
             onClick={() => handleTabChange('STUDENTS')}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            className={`px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer text-center ${
               activeTab === 'STUDENTS'
                 ? 'bg-[#233d76] text-white'
                 : 'text-slate-600 hover:bg-slate-100'
@@ -143,7 +143,7 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
         </div>
 
         {/* Search & Filter Controls */}
-        <div className="flex items-center space-x-2 flex-1 sm:flex-none justify-end">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto justify-end">
           <div className="relative w-full sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -167,36 +167,36 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
           </div>
 
           {activeTab === 'STUDENTS' && (
-            <select
-              id="supervision-school-filter"
-              name="schoolFilter"
-              aria-label={language === 'mr' ? 'शाळा निवडा' : 'Filter by school'}
-              value={filterSchoolId}
-              onChange={(e) => setFilterSchoolId(e.target.value)}
-              className="text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-700 font-semibold cursor-pointer"
-            >
-              <option value="ALL">{language === 'mr' ? 'सर्व शाळा' : 'All Schools'}</option>
-              {schools.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          )}
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
+              <select
+                id="supervision-school-filter"
+                name="schoolFilter"
+                aria-label={language === 'mr' ? 'शाळा निवडा' : 'Filter by school'}
+                value={filterSchoolId}
+                onChange={(e) => setFilterSchoolId(e.target.value)}
+                className="w-full sm:w-auto text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-700 font-semibold cursor-pointer truncate"
+              >
+                <option value="ALL">{language === 'mr' ? 'सर्व शाळा' : 'All Schools'}</option>
+                {schools.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
 
-          {activeTab === 'STUDENTS' && (
-            <select
-              id="supervision-gender-filter"
-              name="genderFilter"
-              aria-label={language === 'mr' ? 'लिंग निवडा' : 'Filter by gender'}
-              value={filterGender}
-              onChange={(e) => setFilterGender(e.target.value)}
-              className="text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-700 font-semibold cursor-pointer"
-            >
-              <option value="ALL">{language === 'mr' ? 'सर्व लिंग' : 'All'}</option>
-              <option value="FEMALE">{language === 'mr' ? 'मुली' : 'Girls'}</option>
-              <option value="MALE">{language === 'mr' ? 'मुलगे' : 'Boys'}</option>
-            </select>
+              <select
+                id="supervision-gender-filter"
+                name="genderFilter"
+                aria-label={language === 'mr' ? 'लिंग निवडा' : 'Filter by gender'}
+                value={filterGender}
+                onChange={(e) => setFilterGender(e.target.value)}
+                className="w-full sm:w-auto text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-700 font-semibold cursor-pointer"
+              >
+                <option value="ALL">{language === 'mr' ? 'सर्व लिंग' : 'All'}</option>
+                <option value="FEMALE">{language === 'mr' ? 'मुली' : 'Girls'}</option>
+                <option value="MALE">{language === 'mr' ? 'मुलगे' : 'Boys'}</option>
+              </select>
+            </div>
           )}
         </div>
       </div>

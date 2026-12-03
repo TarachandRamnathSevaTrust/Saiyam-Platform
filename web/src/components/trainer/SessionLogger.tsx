@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { ALL_25_SESSIONS, CurriculumSession } from '@saiyam/shared';
 import { ActiveSchoolBanner } from './ActiveSchoolBanner';
 import { ActionToast } from '../common/ActionToast';
+import { PendingDot } from '../common/PendingDot';
 import {
   BookOpen,
   Camera,
@@ -480,7 +481,7 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
                         </span>
                       )}
 
-                      {/* Photo indicator badge if this session has photos */}
+                      {/* Photo indicator badge for session */}
                       {(() => {
                         const matchingLog = sessionLogs.find(
                           (l) => l.schoolId === activeSchool.id && l.sessionNumber === sess.sessionNumber
@@ -490,6 +491,18 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
                             <span className="inline-flex items-center space-x-1 text-[11px] font-bold text-[#233d76] bg-[#f0da9a]/60 px-1.5 py-0.5 rounded border border-[#dfaf27]/40">
                               <Camera className="w-3 h-3 text-[#233d76]" />
                               <span>{matchingLog.media.length}</span>
+                            </span>
+                          );
+                        }
+                        if (matchingLog) {
+                          return (
+                            <span
+                              className="inline-flex items-center space-x-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200"
+                              title={language === 'mr' ? 'फोटो अपलोड बाकी' : 'Session photo pending'}
+                            >
+                              <PendingDot placement="inline" />
+                              <Camera className="w-3 h-3 text-rose-600" />
+                              <span>{language === 'mr' ? 'फोटो बाकी' : 'No Photo'}</span>
                             </span>
                           );
                         }
@@ -647,13 +660,16 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
               <button
                 type="button"
                 onClick={() => setActiveTab('PHOTOS')}
-                className={`text-xs font-bold flex-1 sm:flex-none px-4 py-2 rounded-lg transition-all cursor-pointer ${
+                className={`relative text-xs font-bold flex-1 sm:flex-none px-4 py-2 rounded-lg transition-all cursor-pointer flex items-center justify-center space-x-1.5 ${
                   activeTab === 'PHOTOS'
                     ? 'bg-[#233d76] text-white shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {language === 'mr' ? '२. छायाचित्रे (पुरावे)' : '2. Photos (Evidence)'}
+                <span>{language === 'mr' ? '२. छायाचित्रे (पुरावे)' : '2. Photos (Evidence)'}</span>
+                {uploadedPhotos.length === 0 && (
+                  <PendingDot title={language === 'mr' ? 'फोटो अपलोड बाकी' : 'Session photos pending'} />
+                )}
               </button>
             </div>
           </div>
@@ -887,15 +903,40 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
               </div>
 
               {/* Evidence Photos Widget inside Tab 1 */}
-              <div className="bg-slate-50 p-3.5 sm:p-4 rounded-2xl border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-1.5">
-                    <Camera className="w-4 h-4 text-[#233d76]" />
+              <div
+                className={`p-3.5 sm:p-4 rounded-2xl border space-y-2 ${
+                  uploadedPhotos.length === 0 && !isTrustAdmin
+                    ? 'bg-rose-50/40 border-rose-200'
+                    : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <div className="relative inline-flex items-center justify-center">
+                      <Camera className="w-4 h-4 text-[#233d76]" />
+                      {uploadedPhotos.length === 0 && !isTrustAdmin && (
+                        <PendingDot title={language === 'mr' ? 'फोटो अपलोड बाकी' : 'Photos required'} />
+                      )}
+                    </div>
                     <span className="text-xs font-bold text-slate-800">
                       {language === 'mr' ? 'सत्राची पुरावा छायाचित्रे' : 'Session Evidence Photos'}
                     </span>
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
-                      {uploadedPhotos.length} / 2
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full inline-flex items-center space-x-1 ${
+                        uploadedPhotos.length === 0 && !isTrustAdmin
+                          ? 'bg-rose-100 text-rose-700 border border-rose-200'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {uploadedPhotos.length === 0 && !isTrustAdmin && <PendingDot placement="inline" />}
+                      <span>
+                        {uploadedPhotos.length} / 2
+                        {uploadedPhotos.length === 0 && !isTrustAdmin
+                          ? language === 'mr'
+                            ? ' (बाकी)'
+                            : ' (Required)'
+                          : ''}
+                      </span>
                     </span>
                   </div>
                   <button
