@@ -4,6 +4,8 @@ import { ALL_25_SESSIONS, CurriculumSession } from '@saiyam/shared';
 import { ActiveSchoolBanner } from './ActiveSchoolBanner';
 import { ActionToast } from '../common/ActionToast';
 import { PendingDot } from '../common/PendingDot';
+import { getScopedSchoolsForUser, canEditFieldRecords } from '../../lib/userGuards';
+import { validateUploadFile, isSafeMediaUrl } from '../../lib/security';
 import {
   BookOpen,
   Camera,
@@ -33,6 +35,7 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
     selectedSchool,
     setSelectedSchool,
     schools,
+    organizations,
     sessionLogs,
     saveSessionLog,
     language,
@@ -43,16 +46,16 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
     exportToExcel,
   } = useApp();
 
-  const isTrustAdmin = currentUser.role === 'TRUST_ADMIN';
+  const isTrustAdmin = !canEditFieldRecords(currentUser);
   const isOrgCoordinator = currentUser.role === 'ORG_COORDINATOR';
 
-  // Available schools for current user
-  const availableSchools =
-    currentUser.role === 'FIELD_TRAINER'
-      ? schools.filter((s) => s.assignedTrainerId === currentUser.id || !s.assignedTrainerId)
-      : schools;
+  // Scoped schools for current user
+  const availableSchools = getScopedSchoolsForUser(schools, currentUser, organizations);
 
-  const activeSchool = selectedSchool || availableSchools[0] || null;
+  const activeSchool =
+    (selectedSchool && availableSchools.find((s) => s.id === selectedSchool.id)) ||
+    availableSchools[0] ||
+    null;
 
   const [activeSessionNumber, setActiveSessionNumber] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<'LOG' | 'PHOTOS'>('LOG');
@@ -278,9 +281,24 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
     }
 
     const file = files[0];
+    const check = validateUploadFile(file, false);
+    if (!check.valid) {
+      alert(
+        check.reason === 'SIZE'
+          ? language === 'mr'
+            ? 'फोटो ५ MB पेक्षा लहान असावा.'
+            : 'Photo must be smaller than 5 MB.'
+          : language === 'mr'
+          ? 'कृपया फक्त JPG, PNG किंवा WEBP फोटो निवडा.'
+          : 'Please upload only JPG, PNG, or WEBP photos.'
+      );
+      e.target.value = '';
+      return;
+    }
+
     try {
       const compressed = await compressImage(file);
-      if (compressed) {
+      if (compressed && isSafeMediaUrl(compressed)) {
         setUploadedPhotos((prev) => [...prev, compressed]);
       }
     } catch (err) {
@@ -965,12 +983,8 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
                         onClick={() => setActiveTab('PHOTOS')}
                       >
                         <img
-                          src={url}
+                          src={isSafeMediaUrl(url) ? url : ''}
                           alt={`Session Photo ${i + 1}`}
-                          onError={(e) => {
-                            (e.target as HTMLImageElement).src =
-                              'https://images.unsplash.com/photo-1577896851231-70ef18881754?auto=format&fit=crop&w=600&q=80';
-                          }}
                           className="w-full h-24 sm:h-28 object-cover group-hover:opacity-95 transition-opacity"
                         />
                         <div className="absolute bottom-0 inset-x-0 bg-[#233d76]/90 text-white text-[10px] px-2 py-0.5 font-bold">
@@ -1075,12 +1089,8 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
                         className="relative rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-xs group"
                       >
                         <img
-                          src={url}
+                          src={isSafeMediaUrl(url) ? url : ''}
                           alt={`Session Photo ${i + 1}`}
-                          onError={(e) => {
-                            (e.target as HTMLImageElement).src =
-                              'https://images.unsplash.com/photo-1577896851231-70ef18881754?auto=format&fit=crop&w=600&q=80';
-                          }}
                           className="w-full h-44 sm:h-52 object-cover"
                         />
                         {!isTrustAdmin && (
@@ -1165,7 +1175,7 @@ export const SessionLogger: React.FC<Props> = ({ onBack, onNavigate }) => {
                       id="session-photo-upload"
                       name="sessionPhotoUpload"
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp"
                       capture="environment"
                       onChange={handlePhotoUpload}
                       className="hidden"

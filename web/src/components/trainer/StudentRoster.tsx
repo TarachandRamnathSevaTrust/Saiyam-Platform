@@ -16,6 +16,7 @@ import {
 import { Gender, Student } from '@saiyam/shared';
 import { ActiveSchoolBanner } from './ActiveSchoolBanner';
 import { ActionToast } from '../common/ActionToast';
+import { getScopedSchoolsForUser, canEditFieldRecords } from '../../lib/userGuards';
 
 interface Props {
   onBack?: () => void;
@@ -27,6 +28,7 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
     selectedSchool,
     setSelectedSchool,
     schools,
+    organizations,
     students,
     addStudent,
     updateStudent,
@@ -35,15 +37,16 @@ export const StudentRoster: React.FC<Props> = ({ onBack, onNavigate }) => {
     currentUser,
   } = useApp();
 
-  const isTrustAdmin = currentUser.role === 'TRUST_ADMIN';
+  // Read-only audit mode for Trust Admin and Org Coordinators
+  const isTrustAdmin = !canEditFieldRecords(currentUser);
 
-  // Available schools for current user
-  const availableSchools =
-    currentUser.role === 'FIELD_TRAINER'
-      ? schools.filter((s) => s.assignedTrainerId === currentUser.id || !s.assignedTrainerId)
-      : schools;
+  // Scoped schools for current user
+  const availableSchools = getScopedSchoolsForUser(schools, currentUser, organizations);
 
-  const activeSchool = selectedSchool || availableSchools[0] || null;
+  const activeSchool =
+    (selectedSchool && availableSchools.find((s) => s.id === selectedSchool.id)) ||
+    availableSchools[0] ||
+    null;
 
   const [isAdding, setIsAdding] = useState(false);
   const [fullName, setFullName] = useState('');

@@ -5,6 +5,8 @@ import { getCurrentFinancialYear } from '../../lib/formatters';
 import { ActiveSchoolBanner } from './ActiveSchoolBanner';
 import { ActionToast } from '../common/ActionToast';
 import { PendingDot } from '../common/PendingDot';
+import { getScopedSchoolsForUser, canEditFieldRecords } from '../../lib/userGuards';
+import { validateUploadFile, isSafeMediaUrl } from '../../lib/security';
 import { SchoolDocument } from '@saiyam/shared';
 import {
   FileCheck,
@@ -30,21 +32,22 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
     selectedSchool,
     setSelectedSchool,
     schools,
+    organizations,
     language,
     currentUser,
     syncSchoolDocument,
     removeSchoolDocumentLocal,
   } = useApp();
 
-  const isTrustAdmin = currentUser.role === 'TRUST_ADMIN';
+  const isTrustAdmin = !canEditFieldRecords(currentUser);
 
-  // Available schools for current user
-  const availableSchools =
-    currentUser.role === 'FIELD_TRAINER'
-      ? schools.filter((s) => s.assignedTrainerId === currentUser.id || !s.assignedTrainerId)
-      : schools;
+  // Scoped schools for current user
+  const availableSchools = getScopedSchoolsForUser(schools, currentUser, organizations);
 
-  const activeSchool = selectedSchool || availableSchools[0] || null;
+  const activeSchool =
+    (selectedSchool && availableSchools.find((s) => s.id === selectedSchool.id)) ||
+    availableSchools[0] ||
+    null;
 
   // Documents state for active school
   const [documents, setDocuments] = useState<SchoolDocument[]>([]);
@@ -147,6 +150,21 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
     if (!files || files.length === 0) return;
 
     const file = files[0];
+    const check = validateUploadFile(file, true);
+    if (!check.valid) {
+      alert(
+        check.reason === 'SIZE'
+          ? language === 'mr'
+            ? 'फाईल ५ MB पेक्षा लहान असावी.'
+            : 'File size must be under 5 MB.'
+          : language === 'mr'
+          ? 'कृपया फक्त JPG, PNG, WEBP किंवा PDF निवडा.'
+          : 'Please upload only JPG, PNG, WEBP, or PDF files.'
+      );
+      e.target.value = '';
+      return;
+    }
+
     setUploadingType(docType);
 
     try {
@@ -162,8 +180,8 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
         });
       }
 
-      if (!fileUrl) {
-        alert(language === 'mr' ? 'फाईल वाचण्यात त्रुटी आली.' : 'Failed to read file.');
+      if (!fileUrl || !isSafeMediaUrl(fileUrl)) {
+        alert(language === 'mr' ? 'असुरक्षित किंवा अवैध फाईल प्रकार.' : 'Unsupported or unsafe file format.');
         setUploadingType(null);
         return;
       }
@@ -291,7 +309,7 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
         aria-label={language === 'mr' ? 'मुख्याध्यापक विनंती पत्र अपलोड करा' : 'Upload Principal Request Letter'}
         ref={requestLetterInputRef}
         type="file"
-        accept="image/*,application/pdf"
+        accept="image/jpeg,image/png,image/webp,application/pdf"
         className="hidden"
         onChange={(e) =>
           handleFileUpload(
@@ -307,7 +325,7 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
         aria-label={language === 'mr' ? 'मुख्याध्यापक सही व शिक्का अपलोड करा' : 'Upload Official School Seal & Sign'}
         ref={stampedSheetInputRef}
         type="file"
-        accept="image/*,application/pdf"
+        accept="image/jpeg,image/png,image/webp,application/pdf"
         className="hidden"
         onChange={(e) =>
           handleFileUpload(
@@ -676,7 +694,11 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
             </div>
 
             <div className="p-4 overflow-auto flex items-center justify-center bg-slate-900/5 min-h-[300px]">
-              {previewDoc.fileUrl.startsWith('data:image') ? (
+              {!isSafeMediaUrl(previewDoc.fileUrl) ? (
+                <p className="text-xs font-bold text-rose-700 bg-rose-50 px-4 py-3 rounded-xl border border-rose-200">
+                  {language === 'mr' ? 'असुरक्षित फाईल URL अवरोधित केला आहे.' : 'Blocked unsafe document URL.'}
+                </p>
+              ) : previewDoc.fileUrl.startsWith('data:image') ? (
                 <img
                   src={previewDoc.fileUrl}
                   alt={previewDoc.title}
@@ -686,6 +708,7 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
                 <iframe
                   src={previewDoc.fileUrl}
                   title={previewDoc.title}
+                  sandbox=""
                   className="w-full h-[65vh] rounded-lg border border-slate-200"
                 />
               ) : (

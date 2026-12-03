@@ -4,6 +4,7 @@ import { apiService } from '../../lib/api';
 import { PaperType } from '@saiyam/shared';
 import { ActiveSchoolBanner } from './ActiveSchoolBanner';
 import { ActionToast } from '../common/ActionToast';
+import { getScopedSchoolsForUser, canEditFieldRecords } from '../../lib/userGuards';
 import {
   Check,
   RotateCcw,
@@ -30,6 +31,7 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
     selectedSchool,
     setSelectedSchool,
     schools,
+    organizations,
     students,
     questions,
     saveAssessmentSubmission,
@@ -38,15 +40,15 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
     currentUser,
   } = useApp();
 
-  const isTrustAdmin = currentUser.role === 'TRUST_ADMIN';
+  const isTrustAdmin = !canEditFieldRecords(currentUser);
 
-  // Available schools for current user
-  const availableSchools =
-    currentUser.role === 'FIELD_TRAINER'
-      ? schools.filter((s) => s.assignedTrainerId === currentUser.id || !s.assignedTrainerId)
-      : schools;
+  // Scoped schools for current user
+  const availableSchools = getScopedSchoolsForUser(schools, currentUser, organizations);
 
-  const activeSchool = selectedSchool || availableSchools[0] || null;
+  const activeSchool =
+    (selectedSchool && availableSchools.find((s) => s.id === selectedSchool.id)) ||
+    availableSchools[0] ||
+    null;
 
   // 1. Default to Paper 1 (MKMH) as expected by field trainers
   const [phase, setPhase] = useState<'PRE' | 'POST'>('PRE');

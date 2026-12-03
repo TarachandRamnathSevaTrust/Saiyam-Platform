@@ -1,5 +1,6 @@
 import { supabase, isSupabaseConfigured, createIsolatedAuthClient } from './supabase';
 import { getCurrentFinancialYear } from './formatters';
+import { isValidUuid, normalizeOrgCode, isSafeMediaUrl } from './security';
 import {
   School,
   Student,
@@ -20,6 +21,52 @@ import {
  */
 
 export const apiService = {
+  // Paginated fetch helper to avoid Supabase's default 1000-row ceiling
+  async fetchAllPaginated<T = any>(
+    queryBuilder: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>
+  ): Promise<T[]> {
+    const pageSize = 1000;
+    const allRows: T[] = [];
+    let from = 0;
+
+    while (true) {
+      const { data, error } = await queryBuilder(from, from + pageSize - 1);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      allRows.push(...data);
+      if (data.length < pageSize) break;
+      from += pageSize;
+    }
+
+    return allRows;
+  },
+
+  // Safely resolve authenticated profile without unescaped string interpolation in .or()
+  async fetchProfileForAuthUser(authUserId: string, email: string): Promise<any | null> {
+    if (!supabase) return null;
+
+    if (isValidUuid(authUserId)) {
+      const { data: byId } = await supabase
+        .from('profiles')
+        .select('*')
+        .or(`id.eq.${authUserId},auth_user_id.eq.${authUserId}`)
+        .maybeSingle();
+      if (byId) return byId;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail) {
+      const { data: byEmail } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('email', cleanEmail)
+        .maybeSingle();
+      if (byEmail) return byEmail;
+    }
+
+    return null;
+  },
+
   // Check if live Supabase backend is configured
   isConnected(): boolean {
     return isSupabaseConfigured && Boolean(supabase);
@@ -38,11 +85,7 @@ export const apiService = {
       if (error || !session?.user) return null;
 
       const cleanEmail = (session.user.email || '').trim().toLowerCase();
-      const { data: profileRow } = await supabase
-        .from('profiles')
-        .select('*')
-        .or(`id.eq.${session.user.id},auth_user_id.eq.${session.user.id},email.eq.${cleanEmail}`)
-        .maybeSingle();
+      const profileRow = await this.fetchProfileForAuthUser(session.user.id, cleanEmail);
 
       if (profileRow) {
         return {
@@ -53,7 +96,7 @@ export const apiService = {
           role: (profileRow.role as any) || undefined,
           phone: profileRow.phone || undefined,
           organizationId: profileRow.organization_id || undefined,
-          organizationCode: profileRow.organization_code || undefined,
+          organizationCode: profileRow.organization_code ? normalizeOrgCode(profileRow.organization_code) : undefined,
           isActive: profileRow.is_active ?? true,
           createdAt: profileRow.created_at,
         };
@@ -67,7 +110,8 @@ export const apiService = {
           session.user.email?.split('@')[0] ||
           'User',
         email: session.user.email || '',
-        role: (session.user.user_metadata?.role as any) || undefined,
+        // Never blindly trust self-editable user_metadata role if profile isn't loaded
+        role: undefined,
         isActive: true,
         createdAt: session.user.created_at,
       };
@@ -97,11 +141,7 @@ export const apiService = {
 
       // Fetch matching profile from public.profiles
       const cleanEmail = (data.user.email || email).trim().toLowerCase();
-      const { data: profileRow } = await supabase
-        .from('profiles')
-        .select('*')
-        .or(`id.eq.${data.user.id},auth_user_id.eq.${data.user.id},email.eq.${cleanEmail}`)
-        .maybeSingle();
+      const profileRow = await this.fetchProfileForAuthUser(data.user.id, cleanEmail);
 
       if (profileRow) {
         return {
@@ -113,7 +153,7 @@ export const apiService = {
             role: (profileRow.role as any) || undefined,
             phone: profileRow.phone || undefined,
             organizationId: profileRow.organization_id || undefined,
-            organizationCode: profileRow.organization_code || undefined,
+            organizationCode: profileRow.organization_code ? normalizeOrgCode(profileRow.organization_code) : undefined,
             isActive: profileRow.is_active ?? true,
             createdAt: profileRow.created_at,
           },
@@ -121,14 +161,14 @@ export const apiService = {
         };
       }
 
-      // Fallback if profile row is slightly delayed
+      // Fallback if profile row is slightly delayed (never trust user_metadata role)
       return {
         user: {
           id: data.user.id,
           authUserId: data.user.id,
           fullName: data.user.user_metadata?.full_name || data.user.email?.split('@')[0] || 'User',
           email: data.user.email || email,
-          role: (data.user.user_metadata?.role as any) || undefined,
+          role: undefined,
           isActive: true,
           createdAt: data.user.created_at,
         },
@@ -322,6 +362,8 @@ export const apiService = {
       if (updates.organizationId !== undefined) payload.organization_id = updates.organizationId;
       if (updates.isActive !== undefined) payload.is_active = updates.isActive;
 
+      if (!isValidUuid(id)) return false;
+
       const { error } = await supabase
         .from('profiles')
         .update(payload)
@@ -486,16 +528,16 @@ export const apiService = {
   async getSchools(): Promise<School[] | null> {
     if (!supabase) return null;
     try {
-      const { data, error } = await supabase
-        .from('schools')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const client = supabase;
+      const data = await this.fetchAllPaginated((from, to) =>
+        client.from('schools').select('*').order('created_at', { ascending: false }).range(from, to)
+      );
 
-      if (error) throw error;
-      return (data || []).map((row) => ({
+      return data.map((row) => ({
         id: row.id,
         financialYear: row.financial_year || '2025-26',
-        organizationCode: row.organization_code || 'TRST_DIRECT',
+        organizationId: row.organization_id || undefined,
+        organizationCode: normalizeOrgCode(row.organization_code) || 'TRST_DIRECT',
         name: row.name,
         village: row.village,
         taluka: row.taluka,
@@ -516,21 +558,26 @@ export const apiService = {
   async createSchool(school: Omit<School, 'id' | 'createdAt'>): Promise<School | null> {
     if (!supabase) return null;
     try {
+      const insertPayload: Record<string, any> = {
+        financial_year: school.financialYear || getCurrentFinancialYear(),
+        organization_code: normalizeOrgCode(school.organizationCode) || 'TRST_DIRECT',
+        name: school.name,
+        village: school.village,
+        taluka: school.taluka,
+        district: school.district,
+        pin_code: school.pinCode,
+        program_start_date: school.programStartDate,
+        representative_name: school.representativeName,
+        representative_contact: school.representativeContact,
+        assigned_trainer_id: school.assignedTrainerId,
+      };
+      if (isValidUuid(school.organizationId)) {
+        insertPayload.organization_id = school.organizationId;
+      }
+
       const { data, error } = await supabase
         .from('schools')
-        .insert({
-          financial_year: school.financialYear || getCurrentFinancialYear(),
-          organization_code: school.organizationCode || 'TRST_DIRECT',
-          name: school.name,
-          village: school.village,
-          taluka: school.taluka,
-          district: school.district,
-          pin_code: school.pinCode,
-          program_start_date: school.programStartDate,
-          representative_name: school.representativeName,
-          representative_contact: school.representativeContact,
-          assigned_trainer_id: school.assignedTrainerId,
-        })
+        .insert(insertPayload)
         .select()
         .single();
 
@@ -538,7 +585,8 @@ export const apiService = {
       return {
         id: data.id,
         financialYear: data.financial_year || school.financialYear || getCurrentFinancialYear(),
-        organizationCode: data.organization_code || school.organizationCode || 'TRST_DIRECT',
+        organizationId: data.organization_id || school.organizationId,
+        organizationCode: normalizeOrgCode(data.organization_code) || normalizeOrgCode(school.organizationCode) || 'TRST_DIRECT',
         name: data.name,
         village: data.village,
         taluka: data.taluka,
@@ -635,13 +683,16 @@ export const apiService = {
   async getAllStudents(): Promise<Student[] | null> {
     if (!supabase) return null;
     try {
-      const { data, error } = await supabase
-        .from('students')
-        .select('*')
-        .order('bundle_sequence_no', { ascending: true });
+      const client = supabase;
+      const data = await this.fetchAllPaginated((from, to) =>
+        client
+          .from('students')
+          .select('*')
+          .order('bundle_sequence_no', { ascending: true })
+          .range(from, to)
+      );
 
-      if (error) throw error;
-      return (data || []).map((row) => ({
+      return data.map((row) => ({
         id: row.id,
         schoolId: row.school_id,
         financialYear: row.financial_year || '2025-26',
@@ -757,18 +808,21 @@ export const apiService = {
   async getSessionLogs(schoolId?: string): Promise<SessionLog[] | null> {
     if (!supabase) return null;
     try {
-      let query = supabase
-        .from('session_logs')
-        .select('*, session_media(*)')
-        .order('conducted_date', { ascending: false });
+      const client = supabase;
+      const data = await this.fetchAllPaginated((from, to) => {
+        let query = client
+          .from('session_logs')
+          .select('*, session_media(*)')
+          .order('conducted_date', { ascending: false })
+          .range(from, to);
 
-      if (schoolId) {
-        query = query.eq('school_id', schoolId);
-      }
-      const { data, error } = await query;
-      if (error) throw error;
+        if (schoolId) {
+          query = query.eq('school_id', schoolId);
+        }
+        return query;
+      });
 
-      return (data || []).map((row: any) => ({
+      return data.map((row: any) => ({
         id: row.id,
         schoolId: row.school_id,
         financialYear: row.financial_year || '2025-26',
@@ -782,7 +836,7 @@ export const apiService = {
         specialNotes: row.special_notes || '',
         conductedBy: row.conducted_by,
         media: (row.session_media || [])
-          .filter((m: any) => Boolean(m.file_url && !m.file_url.includes('example.com')))
+          .filter((m: any) => isSafeMediaUrl(m.file_url) && !m.file_url.includes('example.com'))
           .map((m: any) => ({
             id: m.id,
             sessionLogId: m.session_log_id,
@@ -1000,23 +1054,26 @@ export const apiService = {
   > {
     if (!supabase) return null;
     try {
-      const { data: assessmentRows, error } = await supabase
-        .from('assessments')
-        .select('*');
-
-      if (error) throw error;
+      const client = supabase;
+      const assessmentRows = await this.fetchAllPaginated((from, to) =>
+        client.from('assessments').select('*').range(from, to)
+      );
       if (!assessmentRows || assessmentRows.length === 0) return [];
 
       const assessmentIds = assessmentRows.map((a) => a.id);
 
-      // Fetch all responses for these assessments
-      const { data: responseRows, error: respError } = await supabase
-        .from('assessment_responses')
-        .select('*')
-        .in('assessment_id', assessmentIds);
-
-      if (respError) {
-        console.warn('Error fetching assessment responses:', respError);
+      // Fetch all responses in chunks + pages to avoid URL length & 1000-row caps
+      const responseRows: any[] = [];
+      for (let i = 0; i < assessmentIds.length; i += 200) {
+        const idBatch = assessmentIds.slice(i, i + 200);
+        const batchResponses = await this.fetchAllPaginated((from, to) =>
+          client
+            .from('assessment_responses')
+            .select('*')
+            .in('assessment_id', idBatch)
+            .range(from, to)
+        );
+        responseRows.push(...batchResponses);
       }
 
       const responseMap = new Map<string, any[]>();
@@ -1190,17 +1247,19 @@ export const apiService = {
         return null;
       }
 
-      return (data || []).map((d: any) => ({
-        id: d.id,
-        schoolId: d.school_id,
-        financialYear: d.financial_year,
-        documentType: d.document_type,
-        title: d.title,
-        fileUrl: d.file_url,
-        fileSizeBytes: d.file_size_bytes,
-        uploadedBy: d.uploaded_by,
-        uploadedAt: d.uploaded_at,
-      }));
+      return (data || [])
+        .filter((d: any) => isSafeMediaUrl(d.file_url))
+        .map((d: any) => ({
+          id: d.id,
+          schoolId: d.school_id,
+          financialYear: d.financial_year,
+          documentType: d.document_type,
+          title: d.title,
+          fileUrl: d.file_url,
+          fileSizeBytes: d.file_size_bytes,
+          uploadedBy: d.uploaded_by,
+          uploadedAt: d.uploaded_at,
+        }));
     } catch (err) {
       console.warn('Supabase getSchoolDocuments error:', err);
       return null;
@@ -1217,6 +1276,10 @@ export const apiService = {
     uploadedBy?: string;
   }): Promise<SchoolDocument | null> {
     if (!supabase) return null;
+    if (!isSafeMediaUrl(doc.fileUrl)) {
+      console.warn('Rejected unsafe document payload URL');
+      return null;
+    }
     try {
       // First delete existing doc of same type for this school
       await supabase

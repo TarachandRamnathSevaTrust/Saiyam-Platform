@@ -1,4 +1,80 @@
-import { UserProfile } from '@saiyam/shared';
+import { Organization, School, UserProfile } from '@saiyam/shared';
+import { normalizeOrgCode } from './security';
+
+/**
+ * Resolve the Organization record associated with a logged-in Coordinator or Trainer,
+ * checking organizationId, normalized organizationCode, coordinatorUserId, and coordinatorEmail.
+ */
+export const resolveUserOrganization = (
+  user: UserProfile | undefined,
+  organizations: Organization[] = []
+): Organization | undefined => {
+  if (!user) return undefined;
+  const userOrgCode = normalizeOrgCode(user.organizationCode);
+  const userEmail = (user.email || '').trim().toLowerCase();
+
+  return organizations.find(
+    (o) =>
+      (user.organizationId && o.id === user.organizationId) ||
+      (userOrgCode && normalizeOrgCode(o.code) === userOrgCode) ||
+      o.coordinatorUserId === user.id ||
+      (user.authUserId && o.coordinatorUserId === user.authUserId) ||
+      (userEmail && (o.coordinatorEmail || '').trim().toLowerCase() === userEmail)
+  );
+};
+
+/**
+ * Check whether a school belongs to the given organization context (matching code or ID).
+ */
+export const schoolBelongsToOrg = (
+  school: School,
+  orgCode?: string,
+  orgId?: string
+): boolean => {
+  const cleanCode = normalizeOrgCode(orgCode);
+  if (orgId && school.organizationId && school.organizationId === orgId) {
+    return true;
+  }
+  if (cleanCode) {
+    return normalizeOrgCode(school.organizationCode || 'TRST_DIRECT') === cleanCode;
+  }
+  return false;
+};
+
+/**
+ * Return schools visible to the current user based on strict role & organization scoping.
+ */
+export const getScopedSchoolsForUser = (
+  schools: School[],
+  user: UserProfile | undefined,
+  organizations: Organization[] = []
+): School[] => {
+  if (!user || !user.role) return [];
+  if (user.role === 'TRUST_ADMIN') return schools;
+
+  const resolvedOrg = resolveUserOrganization(user, organizations);
+  const orgCode = normalizeOrgCode(user.organizationCode || resolvedOrg?.code);
+  const orgId = user.organizationId || resolvedOrg?.id;
+
+  if (user.role === 'ORG_COORDINATOR') {
+    if (!orgCode && !orgId) return [];
+    return schools.filter((s) => schoolBelongsToOrg(s, orgCode, orgId));
+  }
+
+  return schools.filter((s) => {
+    const isAssigned =
+      s.assignedTrainerId === user.id ||
+      Boolean(user.authUserId && s.assignedTrainerId === user.authUserId);
+    if (isAssigned) return true;
+    if (!s.assignedTrainerId) {
+      return (!orgCode && !orgId) || schoolBelongsToOrg(s, orgCode, orgId);
+    }
+    return false;
+  });
+};
+
+export const canEditFieldRecords = (user: UserProfile | undefined): boolean =>
+  user?.role === 'FIELD_TRAINER' || user?.role === 'HEAD_TRAINER';
 
 /**
  * Return users eligible to be assigned as an Organization Coordinator.

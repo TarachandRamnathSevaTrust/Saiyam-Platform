@@ -3,6 +3,7 @@ import { useApp } from './context/AppContext';
 import { Header } from './components/layout/Header';
 import { LoginPage } from './components/auth/LoginPage';
 import { matchesFinancialYear } from './lib/formatters';
+import { getScopedSchoolsForUser } from './lib/userGuards';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { GovernancePanel } from './components/admin/GovernancePanel';
 import { PartnerCoordinatorDashboard } from './components/partner/PartnerCoordinatorDashboard';
@@ -32,6 +33,7 @@ export const App: React.FC = () => {
     language,
     selectedSchool,
     schools = [],
+    organizations = [],
     financialYear,
     setFinancialYear,
     isSyncing,
@@ -79,7 +81,8 @@ export const App: React.FC = () => {
         setActiveTab('DASHBOARD');
       }
     } else if (isOrgCoordinator) {
-      if (activeTab !== 'NGO_PORTAL' && activeTab !== 'SCHOOLS') {
+      const allowedOrgTabs = ['NGO_PORTAL', 'SCHOOLS', 'STUDENTS', 'ASSESSMENTS', 'SESSIONS', 'DOCUMENTS'];
+      if (!allowedOrgTabs.includes(activeTab)) {
         setActiveTab('NGO_PORTAL');
       }
     } else {
@@ -141,16 +144,13 @@ export const App: React.FC = () => {
     );
   }
 
-  const availableTrainerSchools =
-    currentUser?.role === 'FIELD_TRAINER'
-      ? (schools || []).filter((s) => s.assignedTrainerId === currentUser?.id || !s.assignedTrainerId)
-      : (schools || []);
+  const availableUserSchools = getScopedSchoolsForUser(schools || [], currentUser, organizations);
 
   const requiresSchool =
     !isTrustAdmin &&
     !isOrgCoordinator &&
     activeTab !== 'SCHOOLS' &&
-    availableTrainerSchools.length === 0;
+    availableUserSchools.length === 0;
 
   return (
     <div className="min-h-screen bg-[#f4f6fa] flex flex-col font-sans">
@@ -313,7 +313,7 @@ export const App: React.FC = () => {
 
         {!backendSyncError && !isSyncing && (isTrustAdmin || isOrgCoordinator) && (() => {
           const roleAllSchools = isOrgCoordinator
-            ? (schools || []).filter((s) => (s.organizationCode || '') === (currentUser.organizationCode || ''))
+            ? getScopedSchoolsForUser(schools || [], currentUser, organizations)
             : schools || [];
           const roleActiveFYSchools = roleAllSchools.filter((s) => matchesFinancialYear(s.financialYear, financialYear));
           const otherYearsWithData = Array.from(

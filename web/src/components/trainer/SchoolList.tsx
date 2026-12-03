@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { SchoolRegistrationModal } from './SchoolRegistrationModal';
 import { AdminSupervisionTables } from '../admin/AdminSupervisionTables';
 import { PendingDot } from '../common/PendingDot';
+import { getScopedSchoolsForUser } from '../../lib/userGuards';
 import {
   Building2,
   Plus,
@@ -22,6 +23,7 @@ interface Props {
 export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
   const {
     schools,
+    organizations,
     selectedSchool,
     setSelectedSchool,
     language,
@@ -32,32 +34,14 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const isTrustAdmin = currentUser.role === 'TRUST_ADMIN';
-  const isOrgCoordinator = currentUser.role === 'ORG_COORDINATOR';
 
   // For Trust Admins, render the rich Audit & Raw Data Tables suite for Schools, Trainers, and Students
   if (isTrustAdmin) {
     return <AdminSupervisionTables onNavigateToTab={onNavigateToTab} />;
   }
 
-  // Role Scoping:
-  // - Trust Admin: Sees all schools across all organizations
-  // - NGO Coordinator: Sees all schools under their organization
-  // - Field Trainer: Sees schools specifically assigned to them, or unassigned schools under their organization
-  const visibleSchools = isTrustAdmin
-    ? schools
-    : isOrgCoordinator
-    ? schools.filter(
-        (s) =>
-          !currentUser.organizationCode ||
-          (s.organizationCode || 'TRST_DIRECT') === currentUser.organizationCode
-      )
-    : schools.filter(
-        (s) =>
-          s.assignedTrainerId === currentUser.id ||
-          (!s.assignedTrainerId &&
-            (!currentUser.organizationCode ||
-              (s.organizationCode || 'TRST_DIRECT') === currentUser.organizationCode))
-      );
+  // Strictly scope schools by role & organization (ID + normalized code)
+  const visibleSchools = getScopedSchoolsForUser(schools, currentUser, organizations);
 
   return (
     <div className="space-y-6 w-full">

@@ -22,6 +22,7 @@ import {
 } from '@saiyam/shared';
 import { apiService } from '../lib/api';
 import { getCurrentFinancialYear, getAvailableFinancialYears } from '../lib/formatters';
+import { clearSupabaseAuthStorage, normalizeOrgCode } from '../lib/security';
 import { INITIAL_QUESTIONS } from '@saiyam/shared';
 
 interface AppContextType {
@@ -206,13 +207,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const logout = async () => {
     isSigningOutRef.current = true;
     clearLocalSessionState();
+    clearSupabaseAuthStorage();
     try {
       if (apiService.isConnected()) {
         await apiService.signOut();
       }
     } catch {
-      // ignore network error; local session is already cleared
+      // ignore network error; local session & auth storage are already purged
     } finally {
+      clearSupabaseAuthStorage();
       isSigningOutRef.current = false;
     }
   };
@@ -380,18 +383,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (backendProfiles !== null) {
         setUsers(backendProfiles);
-        setCurrentUser((prev) => {
-          if (!prev || !prev.id) return prev;
-          const matched = backendProfiles.find(
-            (u) => u.id === prev.id || u.email.toLowerCase() === prev.email.toLowerCase()
-          );
-          return matched || prev;
-        });
       }
 
       if (backendOrgs !== null) {
         setOrganizations(backendOrgs);
       }
+
+      // Enrich active user profile with organizationId/organizationCode from profiles & organizations
+      setCurrentUser((prev) => {
+        if (!prev || !prev.id) return prev;
+        const matchedProfile = (backendProfiles || []).find(
+          (u) => u.id === prev.id || u.email.toLowerCase() === prev.email.toLowerCase()
+        );
+        const baseUser = matchedProfile || prev;
+        const orgList = backendOrgs || [];
+        const matchedOrg = orgList.find(
+          (o) =>
+            (baseUser.organizationId && o.id === baseUser.organizationId) ||
+            (baseUser.organizationCode &&
+              normalizeOrgCode(o.code) === normalizeOrgCode(baseUser.organizationCode)) ||
+            o.coordinatorUserId === baseUser.id ||
+            (baseUser.authUserId && o.coordinatorUserId === baseUser.authUserId) ||
+            (o.coordinatorEmail &&
+              baseUser.email &&
+              o.coordinatorEmail.trim().toLowerCase() === baseUser.email.trim().toLowerCase())
+        );
+
+        if (matchedOrg) {
+          return {
+            ...baseUser,
+            organizationId: baseUser.organizationId || matchedOrg.id,
+            organizationCode: baseUser.organizationCode
+              ? normalizeOrgCode(baseUser.organizationCode)
+              : normalizeOrgCode(matchedOrg.code),
+          };
+        }
+        return baseUser.organizationCode
+          ? { ...baseUser, organizationCode: normalizeOrgCode(baseUser.organizationCode) }
+          : baseUser;
+      });
 
       if (backendSchools !== null) {
         const resolvedSchools = backendSchools.map((s) => {
@@ -675,11 +705,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createdAt: new Date().toISOString().split('T')[0],
       isActive: true,
     };
+    if (currentUser.role !== 'TRUST_ADMIN') return newUser;
     setUsers((prev) => [...prev, newUser]);
     return newUser;
   };
 
   const updateUser = (id: string, updates: Partial<UserProfile>) => {
+    if (currentUser.role !== 'TRUST_ADMIN') return;
     setUsers((prev) =>
       prev.map((u) => {
         if (u.id === id) {
@@ -701,6 +733,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteUser = (id: string) => {
+    if (currentUser.role !== 'TRUST_ADMIN') return;
     setUsers((prev) => prev.filter((u) => u.id !== id));
     if (currentUser.id === id) {
       logout();
@@ -708,6 +741,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const assignTrainerToSchool = (schoolId: string, trainerId: string) => {
+    if (currentUser.role !== 'TRUST_ADMIN') return;
     const trainer = users.find((u) => u.id === trainerId);
     setSchools((prev) =>
       prev.map((s) => {
@@ -743,6 +777,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isActive: true,
       createdAt: new Date().toISOString().split('T')[0],
     };
+    if (currentUser.role !== 'TRUST_ADMIN') return newOrg;
     setOrganizations((prev) => [...prev, newOrg]);
 
     // Asynchronously push to Supabase backend
@@ -774,6 +809,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateOrganization = (id: string, orgData: Partial<Organization>) => {
+    if (currentUser.role !== 'TRUST_ADMIN') return;
     setOrganizations((prev) =>
       prev.map((o) => (o.id === id ? { ...o, ...orgData } : o))
     );
@@ -785,6 +821,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteOrganization = (id: string) => {
+    if (currentUser.role !== 'TRUST_ADMIN') return;
     setOrganizations((prev) => prev.filter((o) => o.id !== id));
     if (apiService.isConnected()) {
       apiService.deleteOrganization(id).catch((err) => {
@@ -798,11 +835,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       schoolData.assignedTrainerId || (currentUser.role === 'FIELD_TRAINER' ? currentUser.id : undefined);
     const assignedTrainerName =
       schoolData.assignedTrainerName || (currentUser.role === 'FIELD_TRAINER' ? currentUser.fullName : undefined);
+    const resolvedOrgCode = normalizeOrgCode(schoolData.organizationCode || currentUser.organizationCode) || 'TRST_DIRECT';
+    const matchedOrg = organizations.find((o) => normalizeOrgCode(o.code) === resolvedOrgCode);
     const resolvedSchoolData: Omit<School, 'id' | 'createdAt'> = {
       ...schoolData,
       assignedTrainerId,
       assignedTrainerName,
-      organizationCode: schoolData.organizationCode || currentUser.organizationCode,
+      organizationId: schoolData.organizationId || matchedOrg?.id || currentUser.organizationId,
+      organizationCode: resolvedOrgCode,
     };
 
     const tempId = `sch-${Date.now()}`;
@@ -818,6 +858,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       totalStudentsCount: 0,
       completedSessionsCount: 0,
     };
+    if (!currentUser.role) return newSchool;
     setSchools((prev) => [newSchool, ...prev]);
     setSelectedSchool(newSchool);
 
@@ -866,6 +907,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: tempId,
       createdAt: new Date().toISOString().split('T')[0],
     };
+    if (currentUser.role !== 'FIELD_TRAINER' && currentUser.role !== 'HEAD_TRAINER') {
+      return newStudent;
+    }
     setStudents((prev) => [...prev, newStudent]);
 
     // Create initial pairs for all 3 papers (MKMH, MMAT, ERT)
@@ -907,6 +951,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateStudent = (id: string, updates: Partial<Student>) => {
+    if (currentUser.role !== 'FIELD_TRAINER' && currentUser.role !== 'HEAD_TRAINER') return;
     setStudents((prev) =>
       prev.map((s) => (s.id === id ? { ...s, ...updates } : s))
     );
@@ -939,6 +984,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteStudent = (id: string) => {
+    if (currentUser.role !== 'FIELD_TRAINER' && currentUser.role !== 'HEAD_TRAINER') return;
     setStudents((prev) => prev.filter((s) => s.id !== id));
     setAssessmentPairs((prev) => prev.filter((p) => p.studentId !== id));
 
@@ -955,6 +1001,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     phase: 'PRE' | 'POST',
     responses: { questionId: string; questionNumber: number; selectedOptionCode?: string }[]
   ) => {
+    if (currentUser.role !== 'FIELD_TRAINER' && currentUser.role !== 'HEAD_TRAINER') return;
     const paperQuestions = questions.filter((q) => q.paperType === paperType);
 
     // Compute score using Prorated Scoring Engine
@@ -1068,6 +1115,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const saveSessionLog = (logData: Omit<SessionLog, 'id' | 'createdAt'>) => {
+    if (currentUser.role !== 'FIELD_TRAINER' && currentUser.role !== 'HEAD_TRAINER') return;
     const targetFY = logData.financialYear || activeWriteFY;
     const existingIndex = sessionLogs.findIndex(
       (l) => l.schoolId === logData.schoolId && l.sessionNumber === logData.sessionNumber && (l.financialYear || activeWriteFY) === targetFY

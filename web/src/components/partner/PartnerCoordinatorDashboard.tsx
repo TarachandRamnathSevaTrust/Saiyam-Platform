@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatOrgName, matchesFinancialYear } from '../../lib/formatters';
+import { resolveUserOrganization, schoolBelongsToOrg } from '../../lib/userGuards';
+import { normalizeOrgCode } from '../../lib/security';
 import {
   Building2,
   Users,
@@ -17,6 +19,8 @@ import {
   ShieldCheck,
   Phone,
   Mail,
+  Search,
+  X,
 } from 'lucide-react';
 
 export const PartnerCoordinatorDashboard: React.FC = () => {
@@ -33,13 +37,15 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
     exportToExcel,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'TRAINERS' | 'SCHOOLS' | 'ANALYTICS'>('OVERVIEW');
-  const [selectedSchoolId, setSelectedSchoolId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'SCHOOLS' | 'STUDENTS' | 'ANALYTICS'>('OVERVIEW');
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentSchoolFilter, setStudentSchoolFilter] = useState('ALL');
 
-  // Find the coordinator's organization
-  const currentOrg = organizations.find((o) => o.code === currentUser.organizationCode) || {
-    id: 'org-default',
-    code: currentUser.organizationCode || 'PARTNER_NGO',
+  // Resolve the coordinator's organization across orgId, normalized orgCode, coordinatorUserId, and email
+  const matchedOrg = resolveUserOrganization(currentUser, organizations);
+  const currentOrg = matchedOrg || {
+    id: currentUser.organizationId || 'org-default',
+    code: normalizeOrgCode(currentUser.organizationCode) || 'PARTNER_NGO',
     nameMr: 'भागीदार स्वयंसेवी संस्था',
     nameEn: 'Partner NGO',
     orgType: 'PARTNER_NGO' as const,
@@ -48,19 +54,44 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
   };
 
   // Scoped Data: ONLY belonging to this organization
+  const cleanOrgCode = normalizeOrgCode(currentOrg.code);
   const orgTrainers = users.filter(
-    (u) => u.role === 'FIELD_TRAINER' && (u.organizationCode || '') === currentOrg.code
+    (u) =>
+      u.role === 'FIELD_TRAINER' &&
+      ((u.organizationId && currentOrg.id && u.organizationId === currentOrg.id) ||
+        normalizeOrgCode(u.organizationCode) === cleanOrgCode)
   );
 
   const orgSchools = schools.filter(
     (s) =>
       matchesFinancialYear(s.financialYear, financialYear) &&
-      (s.organizationCode || '') === currentOrg.code
+      schoolBelongsToOrg(s, currentOrg.code, currentOrg.id)
   );
 
   const orgSchoolIds = new Set(orgSchools.map((s) => s.id));
-  const orgStudents = students.filter((st) => orgSchoolIds.has(st.schoolId));
+  const orgStudents = students
+    .filter((st) => orgSchoolIds.has(st.schoolId))
+    .sort((a, b) => a.bundleSequenceNo - b.bundleSequenceNo);
   const orgSessionLogs = sessionLogs.filter((l) => orgSchoolIds.has(l.schoolId));
+
+  const filteredOrgStudents = orgStudents.filter((st) => {
+    if (studentSchoolFilter !== 'ALL' && st.schoolId !== studentSchoolFilter) return false;
+    if (studentSearch.trim()) {
+      const q = studentSearch.trim().toLowerCase();
+      const schName = (orgSchools.find((s) => s.id === st.schoolId)?.name || '').toLowerCase();
+      const matchName = st.fullName.toLowerCase().includes(q);
+      const matchBundle = `s-${st.bundleSequenceNo}`.includes(q) || `${st.bundleSequenceNo}` === q;
+      if (!matchName && !matchBundle && !schName.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const getStudentPaperSummary = (studentId: string, paper: 'MKMH' | 'MMAT' | 'ERT') => {
+    const pair = assessmentPairs.find((p) => p.studentId === studentId && p.paperType === paper);
+    const pre = pair?.preTest ? `${pair.preTest.scorePercentage}%` : '-';
+    const post = pair?.postTest ? `${pair.postTest.scorePercentage}%` : '-';
+    return { pre, post, hasPre: Boolean(pair?.preTest), hasPost: Boolean(pair?.postTest) };
+  };
 
   // Assessment Delta calculations for this NGO
   const calcPaperMetrics = (pType: 'MKMH' | 'MMAT' | 'ERT') => {
@@ -227,23 +258,20 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
       </div>
 
       {/* Mobile Sub-Tabs (Zero Horizontal Scroll, 100% Readable) */}
-      <div className="grid grid-cols-3 gap-1.5 p-1.5 bg-slate-200/80 rounded-2xl sm:hidden">
+      <div className="grid grid-cols-2 sm:hidden gap-1.5 p-1.5 bg-slate-200/80 rounded-2xl">
         <button
           type="button"
           onClick={() => setActiveTab('OVERVIEW')}
-          className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl font-bold text-center transition-all cursor-pointer ${
+          className={`flex items-center justify-between py-2 px-2.5 rounded-xl font-bold text-left transition-all cursor-pointer ${
             activeTab === 'OVERVIEW'
               ? 'bg-[#233d76] text-white shadow-xs'
-              : 'text-slate-700 bg-white/70 hover:bg-white'
+              : 'text-slate-700 bg-white/80 hover:bg-white'
           }`}
         >
-          <div className="flex items-center space-x-1">
-            <Building2 className={`w-3.5 h-3.5 ${activeTab === 'OVERVIEW' ? 'text-[#dfaf27]' : 'text-[#233d76]'}`} />
-            <span className="text-[11px] leading-tight font-extrabold">
-              {language === 'mr' ? '१. FT प्रगती' : '1. Trainers'}
-            </span>
-          </div>
-          <span className={`text-[10px] font-mono font-black mt-1 px-2 py-0.5 rounded-full ${
+          <span className="text-[11px] leading-tight font-extrabold truncate">
+            {language === 'mr' ? '१. प्रशिक्षक' : '1. Trainers'}
+          </span>
+          <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full ${
             activeTab === 'OVERVIEW' ? 'bg-[#dfaf27] text-[#233d76]' : 'bg-slate-200 text-slate-800'
           }`}>
             {orgTrainers.length}
@@ -253,19 +281,16 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveTab('SCHOOLS')}
-          className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl font-bold text-center transition-all cursor-pointer ${
+          className={`flex items-center justify-between py-2 px-2.5 rounded-xl font-bold text-left transition-all cursor-pointer ${
             activeTab === 'SCHOOLS'
               ? 'bg-[#233d76] text-white shadow-xs'
-              : 'text-slate-700 bg-white/70 hover:bg-white'
+              : 'text-slate-700 bg-white/80 hover:bg-white'
           }`}
         >
-          <div className="flex items-center space-x-1">
-            <SchoolIcon className={`w-3.5 h-3.5 ${activeTab === 'SCHOOLS' ? 'text-[#dfaf27]' : 'text-[#233d76]'}`} />
-            <span className="text-[11px] leading-tight font-extrabold">
-              {language === 'mr' ? '२. शाळा' : '2. Schools'}
-            </span>
-          </div>
-          <span className={`text-[10px] font-mono font-black mt-1 px-2 py-0.5 rounded-full ${
+          <span className="text-[11px] leading-tight font-extrabold truncate">
+            {language === 'mr' ? '२. शाळा' : '2. Schools'}
+          </span>
+          <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full ${
             activeTab === 'SCHOOLS' ? 'bg-[#dfaf27] text-[#233d76]' : 'bg-slate-200 text-slate-800'
           }`}>
             {orgSchools.length}
@@ -274,20 +299,36 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setActiveTab('ANALYTICS')}
-          className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl font-bold text-center transition-all cursor-pointer ${
-            activeTab === 'ANALYTICS'
+          onClick={() => setActiveTab('STUDENTS')}
+          className={`flex items-center justify-between py-2 px-2.5 rounded-xl font-bold text-left transition-all cursor-pointer ${
+            activeTab === 'STUDENTS'
               ? 'bg-[#233d76] text-white shadow-xs'
-              : 'text-slate-700 bg-white/70 hover:bg-white'
+              : 'text-slate-700 bg-white/80 hover:bg-white'
           }`}
         >
-          <div className="flex items-center space-x-1">
-            <TrendingUp className={`w-3.5 h-3.5 ${activeTab === 'ANALYTICS' ? 'text-[#dfaf27]' : 'text-[#233d76]'}`} />
-            <span className="text-[11px] leading-tight font-extrabold">
-              {language === 'mr' ? '३. प्रभाव' : '3. Tests'}
-            </span>
-          </div>
-          <span className={`text-[10px] font-mono font-black mt-1 px-2 py-0.5 rounded-full ${
+          <span className="text-[11px] leading-tight font-extrabold truncate">
+            {language === 'mr' ? '३. विद्यार्थी' : '3. Students'}
+          </span>
+          <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full ${
+            activeTab === 'STUDENTS' ? 'bg-[#dfaf27] text-[#233d76]' : 'bg-slate-200 text-slate-800'
+          }`}>
+            {orgStudents.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('ANALYTICS')}
+          className={`flex items-center justify-between py-2 px-2.5 rounded-xl font-bold text-left transition-all cursor-pointer ${
+            activeTab === 'ANALYTICS'
+              ? 'bg-[#233d76] text-white shadow-xs'
+              : 'text-slate-700 bg-white/80 hover:bg-white'
+          }`}
+        >
+          <span className="text-[11px] leading-tight font-extrabold truncate">
+            {language === 'mr' ? '४. प्रभाव (Delta)' : '4. Tests Delta'}
+          </span>
+          <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full ${
             activeTab === 'ANALYTICS' ? 'bg-[#dfaf27] text-[#233d76]' : 'bg-slate-200 text-slate-800'
           }`}>
             Δ
@@ -328,6 +369,21 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
         </button>
 
         <button
+          onClick={() => setActiveTab('STUDENTS')}
+          className={`flex items-center space-x-2 pb-3 px-4 font-bold text-xs sm:text-sm border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === 'STUDENTS'
+              ? 'border-[#233d76] text-[#233d76]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Users className="w-4 h-4 text-[#dfaf27]" />
+          <span>{language === 'mr' ? '३. विद्यार्थी यादी व गुण' : '3. Students Roster & Scores'}</span>
+          <span className="bg-slate-100 text-slate-700 text-[11px] px-2 py-0.5 rounded-full font-mono">
+            {orgStudents.length}
+          </span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('ANALYTICS')}
           className={`flex items-center space-x-2 pb-3 px-4 font-bold text-xs sm:text-sm border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'ANALYTICS'
@@ -336,7 +392,7 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
           }`}
         >
           <TrendingUp className="w-4 h-4 text-[#dfaf27]" />
-          <span>{language === 'mr' ? '३. पूर्व/उत्तर चाचणी प्रभाव' : '3. Pre/Post Delta Impact'}</span>
+          <span>{language === 'mr' ? '४. पूर्व/उत्तर चाचणी प्रभाव' : '4. Pre/Post Delta Impact'}</span>
         </button>
       </div>
 
@@ -375,10 +431,14 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {orgTrainers.map((tr) => {
-                const assignedSchools = schools.filter((s) => s.assignedTrainerId === tr.id);
+                const assignedSchools = orgSchools.filter(
+                  (s) =>
+                    s.assignedTrainerId === tr.id ||
+                    Boolean(tr.authUserId && s.assignedTrainerId === tr.authUserId)
+                );
                 const assignedSchoolIds = new Set(assignedSchools.map((s) => s.id));
-                const assignedStudents = students.filter((st) => assignedSchoolIds.has(st.schoolId));
-                const trainerLogs = sessionLogs.filter((l) => assignedSchoolIds.has(l.schoolId));
+                const assignedStudents = orgStudents.filter((st) => assignedSchoolIds.has(st.schoolId));
+                const trainerLogs = orgSessionLogs.filter((l) => assignedSchoolIds.has(l.schoolId));
 
                 return (
                   <div key={tr.id} className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-5 space-y-4">
@@ -505,9 +565,16 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
                         <span className="text-xs bg-[#f0da9a]/60 text-[#233d76] font-bold px-3 py-1 rounded-full border border-[#dfaf27]/40 block">
                           {schoolSessions.length} / 25 {language === 'mr' ? 'सत्रे पूर्ण' : 'Sessions'}
                         </span>
-                        <span className="text-[11px] text-slate-500 block mt-1">
-                          {schoolSts.length} {language === 'mr' ? 'विद्यार्थी' : 'Students'}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStudentSchoolFilter(school.id);
+                            setActiveTab('STUDENTS');
+                          }}
+                          className="text-[11px] text-[#233d76] font-extrabold underline hover:text-[#1a2d57] block mt-1.5 ml-auto cursor-pointer"
+                        >
+                          {schoolSts.length} {language === 'mr' ? 'विद्यार्थी पहा →' : 'Students →'}
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -519,7 +586,197 @@ export const PartnerCoordinatorDashboard: React.FC = () => {
       )}
 
       {/* ============================================================== */}
-      {/* SUB-TAB 3: PRE/POST ASSESSMENT DELTA (IMPACT)                  */}
+      {/* SUB-TAB 3: STUDENTS ROSTER & ASSESSMENT SCORES                 */}
+      {/* ============================================================== */}
+      {activeTab === 'STUDENTS' && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-base text-slate-900 trust-heading">
+                {language === 'mr' ? 'संस्थेतील विद्यार्थी यादी व चाचणी गुण' : 'Organization Students Roster & Scores'}
+              </h3>
+              <p className="text-xs text-slate-500">
+                {language === 'mr'
+                  ? 'शाळेनुसार सर्व विद्यार्थ्यांची नोंदणी व MKMH / MMAT / ERT स्थिती पहा.'
+                  : 'Inspect enrolled students across your NGO schools with Pre & Post test scores.'}
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+              <div className="relative min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  id="org-student-search"
+                  name="orgStudentSearch"
+                  type="text"
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  placeholder={language === 'mr' ? 'विद्यार्थी, S-क्र. किंवा शाळा...' : 'Name, S-#, or school...'}
+                  className="w-full text-xs pl-8 pr-7 py-2 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#233d76]"
+                />
+                {studentSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setStudentSearch('')}
+                    className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <select
+                id="org-student-school-filter"
+                name="orgStudentSchoolFilter"
+                aria-label={language === 'mr' ? 'शाळा निवडा' : 'Filter by school'}
+                value={studentSchoolFilter}
+                onChange={(e) => setStudentSchoolFilter(e.target.value)}
+                className="text-xs font-semibold bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#233d76]"
+              >
+                <option value="ALL">
+                  {language === 'mr' ? `सर्व शाळा (${orgSchools.length})` : `All Schools (${orgSchools.length})`}
+                </option>
+                {orgSchools.map((sch) => (
+                  <option key={sch.id} value={sch.id}>
+                    {sch.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {filteredOrgStudents.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400">
+              <Users className="w-10 h-10 mx-auto text-slate-300 mb-2" />
+              <p className="text-sm font-bold text-slate-700">
+                {language === 'mr'
+                  ? 'या निकषांनुसार विद्यार्थी आढळले नाहीत.'
+                  : 'No students found for this filter.'}
+              </p>
+              <p className="text-xs text-slate-400 mt-1">
+                {language === 'mr'
+                  ? 'वरील आर्थिक वर्ष (FY) किंवा शाळा फिल्टर तपासा.'
+                  : 'Check the active Financial Year (FY) or school filter above.'}
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Mobile Cards View */}
+              <div className="space-y-2.5 sm:hidden">
+                {filteredOrgStudents.map((st) => {
+                  const sch = orgSchools.find((s) => s.id === st.schoolId);
+                  const mkmh = getStudentPaperSummary(st.id, 'MKMH');
+                  const mmat = getStudentPaperSummary(st.id, 'MMAT');
+                  const ert = getStudentPaperSummary(st.id, 'ERT');
+
+                  return (
+                    <div
+                      key={st.id}
+                      className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center space-x-2">
+                            <span className="font-mono text-[11px] font-black px-2 py-0.5 rounded bg-[#233d76] text-white">
+                              S-{st.bundleSequenceNo}
+                            </span>
+                            <span className="font-bold text-sm text-slate-900 truncate">
+                              {st.fullName}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-1 truncate">
+                            {sch?.name || '-'} • {st.standard}-{st.division} •{' '}
+                            {st.gender === 'FEMALE'
+                              ? language === 'mr'
+                                ? 'मुलगी'
+                                : 'F'
+                              : language === 'mr'
+                              ? 'मुलगा'
+                              : 'M'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                        {[
+                          { label: 'MKMH', summary: mkmh },
+                          { label: 'MMAT', summary: mmat },
+                          { label: 'ERT', summary: ert },
+                        ].map((item) => (
+                          <div key={item.label} className="bg-slate-50 rounded-lg p-1.5 border border-slate-100">
+                            <span className="font-black text-[#233d76] block">{item.label}</span>
+                            <span className="font-mono text-slate-700 font-bold">
+                              {item.summary.pre} / {item.summary.post}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table View */}
+              <div className="hidden sm:block bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[10px]">
+                      <th className="py-3 px-4">S-#</th>
+                      <th className="py-3 px-4">{language === 'mr' ? 'विद्यार्थ्याचे नाव' : 'Student Name'}</th>
+                      <th className="py-3 px-4">{language === 'mr' ? 'शाळा' : 'School'}</th>
+                      <th className="py-3 px-4">{language === 'mr' ? 'इयत्ता / लिंग' : 'Class / Gender'}</th>
+                      <th className="py-3 px-4 text-center">MKMH (Pre / Post)</th>
+                      <th className="py-3 px-4 text-center">MMAT (Pre / Post)</th>
+                      <th className="py-3 px-4 text-center">ERT (Pre / Post)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredOrgStudents.map((st) => {
+                      const sch = orgSchools.find((s) => s.id === st.schoolId);
+                      const mkmh = getStudentPaperSummary(st.id, 'MKMH');
+                      const mmat = getStudentPaperSummary(st.id, 'MMAT');
+                      const ert = getStudentPaperSummary(st.id, 'ERT');
+
+                      return (
+                        <tr key={st.id} className="hover:bg-slate-50/80">
+                          <td className="py-3 px-4 font-mono font-black text-[#233d76]">
+                            S-{st.bundleSequenceNo}
+                          </td>
+                          <td className="py-3 px-4 font-bold text-slate-900">{st.fullName}</td>
+                          <td className="py-3 px-4 text-slate-600">{sch?.name || '-'}</td>
+                          <td className="py-3 px-4 text-slate-600">
+                            {st.standard}-{st.division} •{' '}
+                            {st.gender === 'FEMALE'
+                              ? language === 'mr'
+                                ? 'मुलगी'
+                                : 'Female'
+                              : language === 'mr'
+                              ? 'मुलगा'
+                              : 'Male'}
+                          </td>
+                          <td className="py-3 px-4 text-center font-mono font-bold text-slate-700">
+                            {mkmh.pre} / {mkmh.post}
+                          </td>
+                          <td className="py-3 px-4 text-center font-mono font-bold text-slate-700">
+                            {mmat.pre} / {mmat.post}
+                          </td>
+                          <td className="py-3 px-4 text-center font-mono font-bold text-slate-700">
+                            {ert.pre} / {ert.post}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* SUB-TAB 4: PRE/POST ASSESSMENT DELTA (IMPACT)                  */}
       {/* ============================================================== */}
       {activeTab === 'ANALYTICS' && (
         <div className="space-y-4">

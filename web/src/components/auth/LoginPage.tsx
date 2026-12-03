@@ -181,8 +181,8 @@ export const LoginPage: React.FC = () => {
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={
                       language === 'mr'
-                        ? 'तुमचा ईमेल टाका (उदा. admin@trst.org.in)'
-                        : 'e.g. admin@trst.org.in or trainer@...'
+                        ? 'तुमचा ईमेल आयडी प्रविष्ट करा'
+                        : 'Enter your registered email'
                     }
                     className="w-full pl-10 pr-3.5 py-3 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-[#233d76] font-medium transition-all"
                   />
@@ -233,13 +233,13 @@ export const LoginPage: React.FC = () => {
                   <LogIn className="w-4 h-4" />
                 )}
                 <span>
-                  {isLoading
-                    ? language === 'mr'
-                      ? 'प्रमाणीकरण चालू आहे...'
-                      : 'Authenticating with Supabase...'
-                    : language === 'mr'
-                    ? 'सुरक्षित लॉगिन करा'
-                    : 'Sign In Securely'}
+                    {isLoading
+                      ? language === 'mr'
+                        ? 'प्रमाणीकरण चालू आहे...'
+                        : 'Signing in...'
+                      : language === 'mr'
+                      ? 'सुरक्षित लॉगिन करा'
+                      : 'Sign In Securely'}
                 </span>
               </button>
 
