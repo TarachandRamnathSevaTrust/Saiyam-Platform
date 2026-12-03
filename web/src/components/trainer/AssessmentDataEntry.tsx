@@ -61,6 +61,7 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
   const stepperCardRef = useRef<HTMLDivElement | null>(null);
   const floatingBarRef = useRef<HTMLDivElement | null>(null);
   const lastScrollYRef = useRef<number>(0);
+  const scrollAccumRef = useRef<number>(0);
   const [showFloatingStudentBar, setShowFloatingStudentBar] = useState(false);
   const [floatingTopOffset, setFloatingTopOffset] = useState(88);
 
@@ -253,8 +254,8 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
   const answeredCount = paperQuestions.filter((q) => Boolean(answers[q.id])).length;
   const currentPaperStats = getPaperStats(selectedPaper);
 
-  // Show floating student switcher when scrolling UP while scrolled past the inline stepper;
-  // hide immediately when scrolling DOWN or back at the top.
+  // Show floating student switcher on upward scroll while past the inline stepper;
+  // use asymmetric hysteresis (18px up to reveal, 90px down to hide) so small nudges don't dismiss it.
   useEffect(() => {
     if (typeof window === 'undefined' || !activeStudent) {
       setShowFloatingStudentBar(false);
@@ -262,18 +263,15 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
     }
 
     lastScrollYRef.current = window.scrollY;
+    scrollAccumRef.current = 0;
 
     const getStickyNavBottom = () => {
-      const headerEl = document.querySelector('header');
-      let bottom = headerEl ? headerEl.getBoundingClientRect().bottom : 0;
-      const nextSibling = headerEl?.nextElementSibling as HTMLElement | null;
-      if (nextSibling && nextSibling.offsetHeight > 0) {
-        const subRect = nextSibling.getBoundingClientRect();
-        if (subRect.bottom > bottom && subRect.top <= bottom + 4) {
-          bottom = subRect.bottom;
-        }
+      const stickyBar = document.getElementById('app-top-sticky-bar');
+      if (stickyBar) {
+        return Math.max(0, Math.round(stickyBar.getBoundingClientRect().bottom));
       }
-      return Math.max(0, Math.round(bottom));
+      const headerEl = document.querySelector('header');
+      return headerEl ? Math.max(0, Math.round(headerEl.getBoundingClientRect().bottom)) : 0;
     };
 
     const handleScrollOrResize = () => {
@@ -285,6 +283,7 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
       if (!stepperEl) {
         setShowFloatingStudentBar(false);
         lastScrollYRef.current = currentY;
+        scrollAccumRef.current = 0;
         return;
       }
 
@@ -294,16 +293,26 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
       if (!isPastStepper) {
         setShowFloatingStudentBar(false);
         lastScrollYRef.current = currentY;
+        scrollAccumRef.current = 0;
         return;
       }
 
-      const delta = currentY - lastScrollYRef.current;
-      if (delta < -6) {
+      const step = currentY - lastScrollYRef.current;
+      lastScrollYRef.current = currentY;
+      if (step === 0) return;
+
+      // Reset accumulated scroll distance whenever direction reverses
+      if ((step > 0 && scrollAccumRef.current < 0) || (step < 0 && scrollAccumRef.current > 0)) {
+        scrollAccumRef.current = 0;
+      }
+      scrollAccumRef.current += step;
+
+      if (scrollAccumRef.current <= -18) {
         setShowFloatingStudentBar(true);
-        lastScrollYRef.current = currentY;
-      } else if (delta > 6) {
+        scrollAccumRef.current = 0;
+      } else if (scrollAccumRef.current >= 90) {
         setShowFloatingStudentBar(false);
-        lastScrollYRef.current = currentY;
+        scrollAccumRef.current = 0;
       }
     };
 
@@ -337,6 +346,64 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
     { type: 'MMAT', numLabel: language === 'mr' ? 'चाचणी २ • MMAT' : 'Paper 2 • MMAT', stats: mmatStats },
     { type: 'ERT', numLabel: language === 'mr' ? 'चाचणी ३ • ERT' : 'Paper 3 • ERT', stats: ertStats },
   ];
+
+  const renderSaveActions = (compact = false) => {
+    if (!activeStudent || isTrustAdmin) return null;
+    const primaryBtn = hasNextStudent && nextStudent ? (
+      <button
+        type="button"
+        onClick={() => handleSave(true)}
+        className={`${
+          compact ? 'w-full py-2 px-3' : 'flex-1 sm:flex-initial px-5 py-2.5'
+        } inline-flex items-center justify-center space-x-1.5 bg-[#233d76] hover:bg-[#1b2f5c] text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer`}
+      >
+        <Save className="w-3.5 h-3.5 text-[#dfaf27] shrink-0" />
+        <span className="truncate">
+          {language === 'mr'
+            ? `सेव्ह व पुढील (S-${nextStudent.bundleSequenceNo}) →`
+            : `Save & Next (S-${nextStudent.bundleSequenceNo}) →`}
+        </span>
+      </button>
+    ) : (
+      <button
+        type="button"
+        onClick={() => handleSave(false)}
+        className={`${
+          compact ? 'w-full py-2 px-3' : 'flex-1 sm:flex-initial px-5 py-2.5'
+        } inline-flex items-center justify-center space-x-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer`}
+      >
+        <Check className="w-3.5 h-3.5 text-[#dfaf27] shrink-0" />
+        <span className="truncate">
+          {language === 'mr' ? 'सेव्ह करा (शेवटचा) ✓' : 'Save Final Student ✓'}
+        </span>
+      </button>
+    );
+
+    const secondaryBtn = (
+      <button
+        type="button"
+        onClick={() => handleSave(false)}
+        className={`${
+          compact ? 'w-full py-1.5 px-3' : 'flex-1 sm:flex-initial px-4 py-2.5'
+        } inline-flex items-center justify-center space-x-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl transition-colors cursor-pointer`}
+      >
+        <Save className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+        <span>{language === 'mr' ? 'फक्त सेव्ह करा' : 'Save Only'}</span>
+      </button>
+    );
+
+    return compact ? (
+      <div className="space-y-1.5">
+        {primaryBtn}
+        {secondaryBtn}
+      </div>
+    ) : (
+      <>
+        {secondaryBtn}
+        {primaryBtn}
+      </>
+    );
+  };
 
   const renderStudentStepperControls = (selectId: string) => {
     if (!activeStudent) return null;
@@ -438,13 +505,13 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
 
   return (
     <div className="space-y-4 w-full">
-      {/* Scroll-Up Floating Student Switcher Header (auto-hides on scroll down) */}
+      {/* Scroll-Up Floating Student Switcher Header (Mobile/Tablet; desktop uses sticky sidebar) */}
       {activeStudent && (
         <div
           ref={floatingBarRef}
           style={{ top: `${floatingTopOffset}px` }}
           inert={!showFloatingStudentBar}
-          className={`fixed inset-x-0 z-[19] px-3 sm:px-8 lg:px-10 pt-2 transition-all duration-200 ease-out pointer-events-none ${
+          className={`lg:hidden fixed inset-x-0 z-[19] px-3 sm:px-8 pt-2 transition-all duration-200 ease-out pointer-events-none ${
             showFloatingStudentBar ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0'
           }`}
         >
@@ -591,11 +658,81 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
         </div>
       </div>
 
-      {/* Main Section: Students List (Left) + Question Paper Stepper (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left Column: Student Roster Sidebar (Desktop only, mobile uses the quick dropdown jumper) */}
-        <div className="hidden lg:flex lg:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden flex-col h-fit">
-          <div className="p-3.5 bg-slate-50 border-b border-slate-200 space-y-2.5">
+      {/* Main Section: Sticky PC Control Sidebar (Left) + Question Paper Stepper (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left Column: Sticky Student & Paper Control Panel (Desktop only) */}
+        <div
+          style={{
+            top: `${floatingTopOffset + 12}px`,
+            maxHeight: `calc(100vh - ${floatingTopOffset + 24}px)`,
+          }}
+          className="hidden lg:flex lg:col-span-4 lg:sticky bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex-col"
+        >
+          {/* Compact Active Context & Quick Mode Bar */}
+          <div className="p-3 bg-[#233d76] text-white space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase tracking-wider text-[#f0da9a] font-bold block">
+                  {language === 'mr' ? 'सध्याचे मूल्यमापन' : 'Active Grading'}
+                </span>
+                <p className="text-xs font-extrabold truncate">
+                  {activeStudent
+                    ? `S-${activeStudent.bundleSequenceNo} • ${activeStudent.fullName}`
+                    : language === 'mr'
+                    ? 'विद्यार्थी नाही'
+                    : 'No student'}
+                </p>
+              </div>
+              {activeStudent && (
+                <span className="text-[11px] font-black bg-[#dfaf27] text-[#233d76] px-2 py-0.5 rounded-full shrink-0">
+                  {answeredCount}/{paperQuestions.length}
+                </span>
+              )}
+            </div>
+
+            {/* Quick Pre/Post + Paper Switcher */}
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="bg-[#1a2d57] p-0.5 rounded-lg flex items-center space-x-0.5">
+                <button
+                  type="button"
+                  onClick={() => selectPhase('PRE', true)}
+                  className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                    phase === 'PRE' ? 'bg-white text-[#233d76]' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {language === 'mr' ? 'पूर्व' : 'Pre'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectPhase('POST', true)}
+                  className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                    phase === 'POST' ? 'bg-[#dfaf27] text-[#233d76] font-black' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {language === 'mr' ? 'उत्तर' : 'Post'}
+                </button>
+              </div>
+
+              <div className="bg-[#1a2d57] p-0.5 rounded-lg flex items-center space-x-0.5">
+                {paperOptions.map((p) => (
+                  <button
+                    key={p.type}
+                    type="button"
+                    onClick={() => selectPaper(p.type, true)}
+                    className={`px-2 py-1 rounded-md text-[10px] font-extrabold transition-all cursor-pointer ${
+                      selectedPaper === p.type
+                        ? 'bg-white text-[#233d76]'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {p.type}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-50 border-b border-slate-200 space-y-2 shrink-0">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center space-x-1.5">
                 <span>{language === 'mr' ? 'विद्यार्थी यादी (बंडल क्रम)' : 'Student Bundle Roster'}</span>
@@ -680,8 +817,8 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
             </div>
           </div>
 
-          {/* Student List Items */}
-          <div className="max-h-[500px] overflow-y-auto divide-y divide-slate-100">
+          {/* Student List Items (independently scrollable inside sticky sidebar) */}
+          <div className="flex-1 min-h-[120px] overflow-y-auto divide-y divide-slate-100">
             {schoolStudents.length === 0 ? (
               <div className="p-6 text-center text-xs space-y-3">
                 <p className="text-slate-500 font-medium">
@@ -771,6 +908,13 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
               })
             )}
           </div>
+
+          {/* Sticky Sidebar Quick Save Footer (PC only) */}
+          {activeStudent && !isTrustAdmin && (
+            <div className="p-3 bg-slate-50 border-t border-slate-200 shrink-0">
+              {renderSaveActions(true)}
+            </div>
+          )}
         </div>
 
         {/* Right Column: Question Paper & Sequential Stepper */}
@@ -811,12 +955,12 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
               )}
 
               {/* Questions Container */}
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-5 sm:p-6 space-y-5">
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-4 sm:p-5 space-y-4">
                 {/* Questions Header */}
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                  <div className="flex items-center space-x-2">
-                    <FileText className="w-4 h-4 text-[#233d76]" />
-                    <h3 className="font-bold text-sm text-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div className="flex items-center space-x-2 min-w-0">
+                    <FileText className="w-4 h-4 text-[#233d76] shrink-0" />
+                    <h3 className="font-bold text-sm text-slate-900 truncate">
                       {selectedPaper === 'MKMH' &&
                         (language === 'mr'
                           ? 'चाचणी १: माझे ज्ञान, माझे आरोग्य (MKMH)'
@@ -832,7 +976,10 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
                     </h3>
                   </div>
 
-                  <div className="flex items-center space-x-2">
+                  <div className="flex items-center space-x-2 shrink-0">
+                    <span className="hidden lg:inline-flex items-center text-[11px] font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
+                      S-{activeStudent.bundleSequenceNo} • {activeStudent.fullName}
+                    </span>
                     <span className="text-xs font-extrabold text-[#233d76] bg-[#f0da9a]/40 px-2.5 py-1 rounded-full border border-[#dfaf27]/40">
                       {answeredCount} / {paperQuestions.length}{' '}
                       {language === 'mr' ? 'उत्तरे नोंदवली' : 'answered'}
@@ -841,7 +988,7 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
                 </div>
 
                 {/* Dynamic Questions List */}
-                <div className="space-y-4">
+                <div className="space-y-3 sm:space-y-3.5">
                   {paperQuestions.length === 0 ? (
                     <div className="p-10 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
                       <div className="w-12 h-12 rounded-full bg-[#f0da9a]/40 text-[#233d76] flex items-center justify-center mx-auto mb-3">
@@ -941,46 +1088,7 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
 
                   <div className="flex flex-wrap items-center justify-end gap-2.5 w-full sm:w-auto">
                     {!isTrustAdmin ? (
-                      <>
-                        {/* Secondary Button: Save Only */}
-                        <button
-                          type="button"
-                          onClick={() => handleSave(false)}
-                          className="flex-1 sm:flex-initial inline-flex items-center justify-center space-x-1.5 border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
-                        >
-                          <Save className="w-4 h-4 text-slate-500" />
-                          <span>{language === 'mr' ? 'फक्त सेव्ह करा' : 'Save Only'}</span>
-                        </button>
-
-                        {/* Primary Button: Save & Next Student (Sequence Friendly) */}
-                        {hasNextStudent && nextStudent ? (
-                          <button
-                            type="button"
-                            onClick={() => handleSave(true)}
-                            className="flex-1 sm:flex-initial inline-flex items-center justify-center space-x-2 bg-[#233d76] hover:bg-[#1b2f5c] text-white font-extrabold text-xs px-5 py-2.5 rounded-xl shadow-xs transition-colors cursor-pointer"
-                          >
-                            <Save className="w-4 h-4 text-[#dfaf27]" />
-                            <span>
-                              {language === 'mr'
-                                ? `सेव्ह करा व पुढील विद्यार्थी (S-${nextStudent.bundleSequenceNo}) →`
-                                : `Save & Next Student (S-${nextStudent.bundleSequenceNo}) →`}
-                            </span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleSave(false)}
-                            className="flex-1 sm:flex-initial inline-flex items-center justify-center space-x-2 bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs px-5 py-2.5 rounded-xl shadow-xs transition-colors cursor-pointer"
-                          >
-                            <Check className="w-4 h-4 text-[#dfaf27]" />
-                            <span>
-                              {language === 'mr'
-                                ? 'सेव्ह करा (शेवटचा विद्यार्थी) ✓'
-                                : 'Save Final Student ✓'}
-                            </span>
-                          </button>
-                        )}
-                      </>
+                      renderSaveActions(false)
                     ) : (
                       <span className="text-xs bg-[#f0da9a]/60 text-[#233d76] font-extrabold px-4 py-2 rounded-xl border border-[#dfaf27]/40">
                         {language === 'mr' ? 'केवळ वाचन मोड' : 'Audit View Only'}

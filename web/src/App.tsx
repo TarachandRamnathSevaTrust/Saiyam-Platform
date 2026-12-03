@@ -154,12 +154,13 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#f4f6fa] flex flex-col font-sans">
-      <Header />
+      <div id="app-top-sticky-bar" className="sticky top-0 z-40">
+        <Header />
 
-      {/* Desktop Navigation Sub-Header (Full Width & Clean Margins) */}
-      <div className="hidden sm:block bg-white border-b border-slate-200 sticky top-16 sm:top-18 z-20 shadow-2xs">
-        <div className="w-full max-w-[1650px] mx-auto px-4 sm:px-8 lg:px-10">
-          <div className="flex space-x-2 sm:space-x-4 overflow-x-auto py-2.5">
+        {/* Desktop Navigation Sub-Header (Full Width & Clean Margins) */}
+        <div className="hidden sm:block bg-white border-b border-slate-200 shadow-2xs">
+          <div className="w-full max-w-[1650px] mx-auto px-4 sm:px-8 lg:px-10">
+            <div className="flex space-x-2 sm:space-x-4 overflow-x-auto py-2">
             {isTrustAdmin ? (
               <>
                 <button
@@ -288,6 +289,7 @@ export const App: React.FC = () => {
             )}
           </div>
         </div>
+      </div>
       </div>
 
       {/* Main Content Viewport: Full Width with Generous Margins & Safe Area Bottom */}

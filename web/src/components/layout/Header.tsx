@@ -23,10 +23,10 @@ export const Header: React.FC = () => {
   const currentOrg = organizations.find((o) => o.code === currentUser.organizationCode);
 
   return (
-    <header className="bg-[#233d76] text-white sticky top-0 z-40 shadow-md pt-[env(safe-area-inset-top,0px)]">
+    <header className="bg-[#233d76] text-white shadow-md pt-[env(safe-area-inset-top,0px)]">
       {/* Primary Top Bar */}
       <div className="w-full max-w-[1650px] mx-auto px-3 sm:px-8 lg:px-10">
-        <div className="flex justify-between items-center h-14 sm:h-18">
+        <div className="flex justify-between items-center h-14 sm:h-16">
           {/* Logo & Platform Name */}
           <div className="flex items-center space-x-2 sm:space-x-3.5">
             <div className="bg-white rounded-xl p-1 sm:p-1.5 flex items-center justify-center shadow-xs shrink-0 border border-white/20">
@@ -197,7 +197,7 @@ export const Header: React.FC = () => {
 
       {/* Coordinator Sub-Bar for NGO Coordinator */}
       {isOrgCoordinator && (
-        <div className="bg-[#142345] border-t border-[#294279] px-3 sm:px-8 lg:px-12 py-1.5 sm:py-2 flex items-center justify-between text-xs text-[#f0da9a]">
+        <div className="bg-[#142345] border-t border-[#294279] px-3 sm:px-8 lg:px-12 py-1 sm:py-1.5 flex items-center justify-between text-xs text-[#f0da9a]">
           <div className="flex items-center space-x-2 truncate">
             <span className="text-[9px] sm:text-[10px] font-black bg-[#dfaf27] text-[#233d76] px-1.5 py-0.5 rounded-sm shrink-0">
               {language === 'mr' ? 'संस्था नियंत्रण कक्ष' : 'Partner Portal'}
@@ -214,7 +214,7 @@ export const Header: React.FC = () => {
 
       {/* Sub-Bar for Field Trainer (Desktop only) */}
       {!isTrustAdmin && !isOrgCoordinator && (
-        <div className="hidden sm:flex bg-[#142345] border-t border-[#294279] px-3 sm:px-8 lg:px-12 py-1.5 sm:py-2 flex-row items-center justify-between gap-1 text-xs text-[#f0da9a]">
+        <div className="hidden sm:flex bg-[#142345] border-t border-[#294279] px-3 sm:px-8 lg:px-12 py-1 sm:py-1.5 flex-row items-center justify-between gap-1 text-xs text-[#f0da9a]">
           <div className="flex items-center space-x-2">
             <span className="text-[9px] sm:text-[10px] font-black bg-[#dfaf27] text-[#233d76] px-1.5 py-0.5 rounded-sm shrink-0">
               {language === 'mr' ? 'क्षेत्र कार्य' : 'Field Work'}
