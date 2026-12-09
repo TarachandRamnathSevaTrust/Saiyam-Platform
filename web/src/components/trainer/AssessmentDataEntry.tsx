@@ -5,20 +5,20 @@ import { PaperType } from '@saiyam/shared';
 import { ActiveSchoolBanner } from './ActiveSchoolBanner';
 import { ActionToast } from '../common/ActionToast';
 import { getScopedSchoolsForUser, canEditFieldRecords } from '../../lib/userGuards';
+import { matchesFinancialYear } from '../../lib/formatters';
 import {
   Check,
   RotateCcw,
   Sparkles,
   ChevronRight,
   ChevronLeft,
+  ChevronDown,
   Save,
   UserPlus,
-  ArrowRight,
   Search,
   FileText,
   CheckCircle2,
   Clock,
-  HelpCircle,
 } from 'lucide-react';
 
 interface Props {
@@ -37,13 +37,16 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
     saveAssessmentSubmission,
     assessmentPairs,
     language,
+    financialYear,
     currentUser,
   } = useApp();
 
   const isTrustAdmin = !canEditFieldRecords(currentUser);
 
-  // Scoped schools for current user
-  const availableSchools = getScopedSchoolsForUser(schools, currentUser, organizations);
+  // Scoped schools for current user & active Financial Year
+  const availableSchools = getScopedSchoolsForUser(schools, currentUser, organizations).filter((s) =>
+    matchesFinancialYear(s.financialYear, financialYear)
+  );
 
   const activeSchool =
     (selectedSchool && availableSchools.find((s) => s.id === selectedSchool.id)) ||
@@ -78,14 +81,64 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
   }, [showFloatingStudentBar]);
 
   // Student filter & search for easy navigation
+  const [divisionSelection, setDivisionSelection] = useState<{ schoolId?: string; key: string }>({
+    key: 'ALL',
+  });
+  const selectedDivisionKey =
+    divisionSelection.schoolId === activeSchool?.id ? divisionSelection.key : 'ALL';
+  const setSelectedDivisionKey = (key: string) =>
+    setDivisionSelection({ schoolId: activeSchool?.id, key });
   const [studentFilter, setStudentFilter] = useState<'ALL' | 'PENDING' | 'DONE'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [openStudentMenuId, setOpenStudentMenuId] = useState<string | null>(null);
+  const [studentMenuSearch, setStudentMenuSearch] = useState('');
 
-  const schoolStudents = activeSchool
+  useEffect(() => {
+    if (!openStudentMenuId) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest(`[data-student-menu="${openStudentMenuId}"]`)) {
+        setOpenStudentMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [openStudentMenuId]);
+
+  const allSchoolStudents = activeSchool
     ? students
         .filter((s) => s.schoolId === activeSchool.id)
         .sort((a, b) => a.bundleSequenceNo - b.bundleSequenceNo)
     : [];
+
+  const divisionOptions = Array.from(
+    new Map(
+      allSchoolStudents.map((s) => {
+        const std = (s.standard || '').trim() || '8';
+        const div = (s.division || '').trim().toUpperCase() || 'A';
+        const key = `${std}-${div}`;
+        return [key, { key, standard: std, division: div }];
+      })
+    ).values()
+  )
+    .map((opt) => ({
+      ...opt,
+      count: allSchoolStudents.filter(
+        (s) =>
+          `${(s.standard || '').trim() || '8'}-${(s.division || '').trim().toUpperCase() || 'A'}` ===
+          opt.key
+      ).length,
+    }))
+    .sort((a, b) => a.key.localeCompare(b.key));
+
+  const schoolStudents =
+    selectedDivisionKey === 'ALL'
+      ? allSchoolStudents
+      : allSchoolStudents.filter(
+          (s) =>
+            `${(s.standard || '').trim() || '8'}-${(s.division || '').trim().toUpperCase() || 'A'}` ===
+            selectedDivisionKey
+        );
 
   const activeStudent =
     schoolStudents.find((s) => s.id === selectedStudentId) || schoolStudents[0];
@@ -141,16 +194,18 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
     return true;
   });
 
+  const activeStudentId = activeStudent?.id;
+
   // Auto-populate saved answers whenever activeStudent, selectedPaper, phase, or assessmentPairs change
   useEffect(() => {
-    if (!activeStudent) {
-      setAnswers({});
+    if (!activeStudentId) {
+      queueMicrotask(() => setAnswers({}));
       return;
     }
 
     // 1. Look in local assessmentPairs first for instant response
     const pair = assessmentPairs.find(
-      (p) => p.studentId === activeStudent.id && p.paperType === selectedPaper
+      (p) => p.studentId === activeStudentId && p.paperType === selectedPaper
     );
     const record = phase === 'PRE' ? pair?.preTest : pair?.postTest;
 
@@ -161,26 +216,33 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
           map[r.questionId] = r.selectedOptionCode;
         }
       });
-      setAnswers(map);
+      queueMicrotask(() => setAnswers(map));
       return;
     }
 
     // 2. Query Supabase backend if not in memory
     if (apiService.isConnected()) {
+      let active = true;
       apiService
-        .getStudentAssessmentResponses(activeStudent.id, selectedPaper, phase)
+        .getStudentAssessmentResponses(activeStudentId, selectedPaper, phase)
         .then((backendMap) => {
+          if (!active) return;
           if (backendMap && Object.keys(backendMap).length > 0) {
             setAnswers(backendMap);
           } else {
             setAnswers({});
           }
         })
-        .catch(() => setAnswers({}));
+        .catch(() => {
+          if (active) setAnswers({});
+        });
+      return () => {
+        active = false;
+      };
     } else {
-      setAnswers({});
+      queueMicrotask(() => setAnswers({}));
     }
-  }, [activeStudent?.id, selectedPaper, phase, assessmentPairs]);
+  }, [activeStudentId, selectedPaper, phase, assessmentPairs]);
 
   // Navigate directly to a student and scroll to top
   const goToStudent = (studentId: string) => {
@@ -259,8 +321,8 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
   // Show floating student switcher on upward scroll while past the inline stepper;
   // use asymmetric hysteresis (18px up to reveal, 90px down to hide) so small nudges don't dismiss it.
   useEffect(() => {
-    if (typeof window === 'undefined' || !activeStudent) {
-      setShowFloatingStudentBar(false);
+    if (typeof window === 'undefined' || !activeStudentId) {
+      queueMicrotask(() => setShowFloatingStudentBar(false));
       return;
     }
 
@@ -325,7 +387,7 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
       window.removeEventListener('scroll', handleScrollOrResize);
       window.removeEventListener('resize', handleScrollOrResize);
     };
-  }, [activeStudent?.id, selectedPaper, phase]);
+  }, [activeStudentId, selectedPaper, phase]);
 
   const selectPhase = (nextPhase: 'PRE' | 'POST', scrollTop = false) => {
     setPhase(nextPhase);
@@ -434,31 +496,123 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
           </span>
         </button>
 
-        {/* Active Student Dropdown Jumper & Info */}
-        <div className="flex-1 min-w-0">
-          <select
-            id={selectId}
-            name={selectId}
-            aria-label={language === 'mr' ? 'विद्यार्थी निवडा' : 'Select Student'}
-            value={activeStudent.id}
-            onChange={(e) => goToStudent(e.target.value)}
-            className="w-full text-xs font-bold text-[#233d76] bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl py-2 px-2 text-center cursor-pointer truncate focus:ring-1 focus:ring-[#233d76]"
-          >
-            {schoolStudents.map((st, idx) => {
-              const pair = assessmentPairs.find(
-                (p) => p.studentId === st.id && p.paperType === selectedPaper
-              );
-              const record = phase === 'PRE' ? pair?.preTest : pair?.postTest;
-              const isDone = Boolean(record);
-              return (
-                <option key={st.id} value={st.id}>
-                  {idx + 1}. {isDone ? '✓ ' : '○ '}S-{st.bundleSequenceNo} : {st.fullName} (
-                  {st.gender === 'FEMALE' ? (language === 'mr' ? 'मुलगी' : 'F') : language === 'mr' ? 'मुलगा' : 'M'}) —{' '}
-                  {isDone ? `${record?.scorePercentage}%` : language === 'mr' ? 'शिल्लक' : 'Pending'}
-                </option>
-              );
-            })}
-          </select>
+        {/* Active Student Custom Dropdown Jumper & Info */}
+        <div className="flex-1 min-w-0 relative" data-student-menu={selectId}>
+          {(() => {
+            const activeIdx = schoolStudents.findIndex((s) => s.id === activeStudent.id);
+            const activePair = assessmentPairs.find(
+              (p) => p.studentId === activeStudent.id && p.paperType === selectedPaper
+            );
+            const activeRec = phase === 'PRE' ? activePair?.preTest : activePair?.postTest;
+            const isMenuOpen = openStudentMenuId === selectId;
+            const qMenu = studentMenuSearch.trim().toLowerCase();
+            const menuStudents = qMenu
+              ? schoolStudents.filter(
+                  (st) =>
+                    st.fullName.toLowerCase().includes(qMenu) ||
+                    `s-${st.bundleSequenceNo}`.includes(qMenu) ||
+                    `${st.bundleSequenceNo}` === qMenu
+                )
+              : schoolStudents;
+
+            return (
+              <>
+                <button
+                  id={selectId}
+                  type="button"
+                  onClick={() => {
+                    setStudentMenuSearch('');
+                    setOpenStudentMenuId(isMenuOpen ? null : selectId);
+                  }}
+                  className="w-full text-xs font-bold text-[#233d76] bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl py-2 px-3 flex items-center justify-between gap-2 cursor-pointer focus:ring-1 focus:ring-[#233d76] transition-colors"
+                >
+                  <span className="truncate">
+                    {activeIdx + 1}. {activeRec ? '✓ ' : '○ '}S-{activeStudent.bundleSequenceNo}:{' '}
+                    {activeStudent.fullName}{' '}
+                    {activeRec ? `(${activeRec.scorePercentage}%)` : ''}
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
+                      isMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {isMenuOpen && (
+                  <div className="absolute left-0 right-0 mt-1.5 bg-white rounded-xl border border-slate-200 shadow-xl z-40 overflow-hidden">
+                    {schoolStudents.length > 6 && (
+                      <div className="p-2 border-b border-slate-100 bg-slate-50">
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                          <input
+                            type="text"
+                            value={studentMenuSearch}
+                            onChange={(e) => setStudentMenuSearch(e.target.value)}
+                            placeholder={
+                              language === 'mr' ? 'नाव किंवा S-क्र. शोधा...' : 'Search name or S-#'
+                            }
+                            className="w-full text-xs pl-8 pr-2.5 py-1.5 bg-white border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-[#233d76]"
+                            autoFocus
+                          />
+                        </div>
+                      </div>
+                    )}
+                    <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                      {menuStudents.length === 0 ? (
+                        <div className="p-3 text-center text-xs text-slate-400">
+                          {language === 'mr' ? 'विद्यार्थी सापडला नाही' : 'No matching student'}
+                        </div>
+                      ) : (
+                        menuStudents.map((st) => {
+                          const origIdx = schoolStudents.findIndex((x) => x.id === st.id);
+                          const pair = assessmentPairs.find(
+                            (p) => p.studentId === st.id && p.paperType === selectedPaper
+                          );
+                          const record = phase === 'PRE' ? pair?.preTest : pair?.postTest;
+                          const isDone = Boolean(record);
+                          const isSelected = st.id === activeStudent.id;
+                          return (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => {
+                                goToStudent(st.id);
+                                setOpenStudentMenuId(null);
+                              }}
+                              className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#233d76] text-white font-bold'
+                                  : 'text-slate-800 hover:bg-[#f0da9a]/30 font-semibold'
+                              }`}
+                            >
+                              <span className="truncate">
+                                {origIdx + 1}. S-{st.bundleSequenceNo} : {st.fullName}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                                  isSelected
+                                    ? 'bg-white/20 text-[#f0da9a]'
+                                    : isDone
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {isDone
+                                  ? `${record?.scorePercentage}%`
+                                  : language === 'mr'
+                                  ? 'बाकी'
+                                  : 'Pending'}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* Next Student Button */}
@@ -658,6 +812,44 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
             </button>
           ))}
         </div>
+
+        {/* Row 3: Division Filter Pills */}
+        {divisionOptions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5">
+              {language === 'mr' ? 'तुकडी:' : 'Division:'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedDivisionKey('ALL')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                selectedDivisionKey === 'ALL'
+                  ? 'bg-[#233d76] text-white border-[#233d76] shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {language === 'mr'
+                ? `सर्व (${allSchoolStudents.length})`
+                : `All (${allSchoolStudents.length})`}
+            </button>
+            {divisionOptions.map((divOpt) => (
+              <button
+                key={divOpt.key}
+                type="button"
+                onClick={() => setSelectedDivisionKey(divOpt.key)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                  selectedDivisionKey === divOpt.key
+                    ? 'bg-[#233d76] text-white border-[#233d76] shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {language === 'mr'
+                  ? `इ. ${divOpt.key} (${divOpt.count})`
+                  : `${divOpt.key} (${divOpt.count})`}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Main Section: Sticky PC Control Sidebar (Left) + Question Paper Stepper (Right) */}
@@ -776,6 +968,39 @@ export const AssessmentDataEntry: React.FC<Props> = ({ onBack, onNavigate }) => 
                 className="w-full text-xs pl-8 pr-2.5 py-1.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#233d76]"
               />
             </div>
+
+            {/* Division Filter Chips */}
+            {divisionOptions.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDivisionKey('ALL')}
+                  className={`text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-colors ${
+                    selectedDivisionKey === 'ALL'
+                      ? 'bg-[#233d76] text-white'
+                      : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                  }`}
+                >
+                  {language === 'mr'
+                    ? `सर्व तुकड्या (${allSchoolStudents.length})`
+                    : `All Div (${allSchoolStudents.length})`}
+                </button>
+                {divisionOptions.map((divOpt) => (
+                  <button
+                    key={divOpt.key}
+                    type="button"
+                    onClick={() => setSelectedDivisionKey(divOpt.key)}
+                    className={`text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-colors ${
+                      selectedDivisionKey === divOpt.key
+                        ? 'bg-[#233d76] text-white'
+                        : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                    }`}
+                  >
+                    {divOpt.key} ({divOpt.count})
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Quick Filter Chips */}
             <div className="flex space-x-1">

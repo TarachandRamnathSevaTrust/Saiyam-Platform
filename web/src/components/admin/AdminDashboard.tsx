@@ -2,6 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { OrganizationManagementModal } from './OrganizationManagementModal';
 import { formatOrgName, formatGender, formatAssessmentStatus, matchesFinancialYear } from '../../lib/formatters';
+import { normalizeOrgCode, isSafeMediaUrl } from '../../lib/security';
+import { FloatingPhotoBackdrop } from '../common/FloatingPhotoBackdrop';
 import {
   Users,
   Building2,
@@ -9,18 +11,14 @@ import {
   TrendingUp,
   Download,
   Filter,
-  CheckCircle2,
   Calendar,
   Image as ImageIcon,
   ArrowUpRight,
   ArrowDownRight,
   Minus,
   ShieldCheck,
-  Award,
-  FileCheck2,
   Clock,
   Layers,
-  Sparkles,
   Info,
   Settings,
   Search,
@@ -29,13 +27,13 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
-import { ALL_25_SESSIONS } from '@saiyam/shared';
+import { ALL_25_SESSIONS, SessionLog } from '@saiyam/shared';
 
 export const AdminDashboard: React.FC = () => {
   const {
-    dashboardStats,
     schools,
     students,
+    users,
     assessmentPairs,
     exportToExcel,
     language,
@@ -47,6 +45,7 @@ export const AdminDashboard: React.FC = () => {
     curriculumSessions,
   } = useApp();
 
+  const [selectedTrainerFilter, setSelectedTrainerFilter] = useState<string>('ALL');
   const [selectedSchoolFilter, setSelectedSchoolFilter] = useState<string>('ALL');
   const [isOrgModalOpen, setIsOrgModalOpen] = useState(false);
 
@@ -57,28 +56,106 @@ export const AdminDashboard: React.FC = () => {
   const [showAllStudents, setShowAllStudents] = useState<boolean>(false);
   // Curriculum Phase filter state ('ALL', 1, 2, 3)
   const [curriculumPhaseFilter, setCurriculumPhaseFilter] = useState<'ALL' | 1 | 2 | 3>('ALL');
-  // Trust Verification Standards collapsible state
-  const [isStandardsOpen, setIsStandardsOpen] = useState<boolean>(false);
+  const [selectedSessionClassFilter, setSelectedSessionClassFilter] = useState<string>('ALL');
+  const [inspectedSessionLog, setInspectedSessionLog] = useState<SessionLog | null>(null);
 
-  // Filter schools by financial year and selected organization
-  const orgSchools = schools.filter((s) => {
-    if (!matchesFinancialYear(s.financialYear, financialYear)) return false;
-    if (selectedOrgFilter === 'ALL') return true;
-    return (s.organizationCode || 'TRST_DIRECT') === selectedOrgFilter;
-  });
+  const cleanSelectedOrg = normalizeOrgCode(selectedOrgFilter);
 
-  const orgSchoolIds = new Set(orgSchools.map((s) => s.id));
+  // Schools filtered by Financial Year and selected Implementing Organization
+  const orgSchools = useMemo(
+    () =>
+      schools.filter((s) => {
+        if (!matchesFinancialYear(s.financialYear, financialYear)) return false;
+        if (selectedOrgFilter === 'ALL') return true;
+        return normalizeOrgCode(s.organizationCode || 'TRST_DIRECT') === cleanSelectedOrg;
+      }),
+    [schools, financialYear, selectedOrgFilter, cleanSelectedOrg]
+  );
 
-  // Filter student pairs by financial year, organization, school (from top scope bar), and search query
+  // Field Trainers belonging to the selected Implementing Organization & active Financial Year
+  const orgTrainers = useMemo(
+    () =>
+      users.filter((u) => {
+        if (u.role !== 'FIELD_TRAINER') return false;
+        if (
+          selectedOrgFilter !== 'ALL' &&
+          normalizeOrgCode(u.organizationCode || 'TRST_DIRECT') !== cleanSelectedOrg
+        ) {
+          return false;
+        }
+        if (financialYear === 'ALL') return true;
+        return orgSchools.some(
+          (s) =>
+            s.assignedTrainerId === u.id ||
+            (u.authUserId && s.assignedTrainerId === u.authUserId) ||
+            (s.assignedTrainerName || '').trim().toLowerCase() === u.fullName.trim().toLowerCase()
+        );
+      }),
+    [users, selectedOrgFilter, cleanSelectedOrg, financialYear, orgSchools]
+  );
+
+  const orgSchoolIds = useMemo(() => new Set(orgSchools.map((s) => s.id)), [orgSchools]);
+
+  // Top 4 KPI Scorecard values controlled by Implementing Organization + Financial Year
+  const kpiSchoolsCount = orgSchools.length;
+  const kpiTrainersCount = orgTrainers.length;
+  const kpiSessionsCount = useMemo(
+    () =>
+      sessionLogs.filter(
+        (l) => matchesFinancialYear(l.financialYear, financialYear) && orgSchoolIds.has(l.schoolId)
+      ).length,
+    [sessionLogs, financialYear, orgSchoolIds]
+  );
+  const kpiStudentsCount = useMemo(
+    () =>
+      students.filter(
+        (st) => matchesFinancialYear(st.financialYear, financialYear) && orgSchoolIds.has(st.schoolId)
+      ).length,
+    [students, financialYear, orgSchoolIds]
+  );
+
+  // Further narrow schools by selected Field Trainer in the Scope Filter bar
+  const selectedTrainerObj = useMemo(
+    () => orgTrainers.find((t) => t.id === selectedTrainerFilter),
+    [orgTrainers, selectedTrainerFilter]
+  );
+
+  const trainerScopedSchools = useMemo(() => {
+    if (selectedTrainerFilter === 'ALL') return orgSchools;
+    return orgSchools.filter((s) => {
+      if (s.assignedTrainerId === selectedTrainerFilter) return true;
+      if (selectedTrainerObj?.authUserId && s.assignedTrainerId === selectedTrainerObj.authUserId) {
+        return true;
+      }
+      if (
+        selectedTrainerObj?.fullName &&
+        (s.assignedTrainerName || '').trim().toLowerCase() ===
+          selectedTrainerObj.fullName.trim().toLowerCase()
+      ) {
+        return true;
+      }
+      return false;
+    });
+  }, [orgSchools, selectedTrainerFilter, selectedTrainerObj]);
+
+  const trainerScopedSchoolIds = useMemo(
+    () => new Set(trainerScopedSchools.map((s) => s.id)),
+    [trainerScopedSchools]
+  );
+
+  const scopeMatchesSchoolId = (schoolId?: string) => {
+    if (!schoolId) return false;
+    if (selectedSchoolFilter !== 'ALL') return schoolId === selectedSchoolFilter;
+    if (selectedTrainerFilter !== 'ALL') return trainerScopedSchoolIds.has(schoolId);
+    if (selectedOrgFilter !== 'ALL') return orgSchoolIds.has(schoolId);
+    return orgSchoolIds.has(schoolId);
+  };
+
+  // Filter student pairs by financial year, organization, FT, school, and search query
   const filteredPairs = assessmentPairs.filter((p) => {
     if (!matchesFinancialYear(p.financialYear, financialYear)) return false;
     const student = students.find((s) => s.id === p.studentId);
-    if (selectedOrgFilter !== 'ALL') {
-      if (!student || !orgSchoolIds.has(student.schoolId)) return false;
-    }
-    if (selectedSchoolFilter !== 'ALL') {
-      if (!student || student.schoolId !== selectedSchoolFilter) return false;
-    }
+    if (!student || !scopeMatchesSchoolId(student.schoolId)) return false;
     // Search query filter (matches student name or bundle sequence like 'S-1' or '1')
     if (tableSearchQuery.trim()) {
       const q = tableSearchQuery.toLowerCase().trim();
@@ -132,43 +209,73 @@ export const AdminDashboard: React.FC = () => {
     return masterSessions.filter((s) => s.phaseNumber === curriculumPhaseFilter);
   }, [masterSessions, curriculumPhaseFilter]);
 
-  // Set of session numbers that have been logged for the active filter scope
-  const conductedSessionNumbers = useMemo(() => {
-    return new Set(
-      sessionLogs
-        .filter((l) => {
-          if (!matchesFinancialYear(l.financialYear, financialYear)) return false;
-          if (selectedSchoolFilter !== 'ALL') {
-            return l.schoolId === selectedSchoolFilter;
-          }
-          if (selectedOrgFilter !== 'ALL') {
-            const school = schools.find((s) => s.id === l.schoolId);
-            if (!school || (school.organizationCode || 'TRST_DIRECT') !== selectedOrgFilter) {
-              return false;
-            }
-          }
-          return true;
-        })
-        .map((l) => l.sessionNumber)
+  // All session logs matching the active FY / Org / FT / School scope
+  const scopedSessionLogs = useMemo(() => {
+    return sessionLogs.filter((l) => {
+      if (!matchesFinancialYear(l.financialYear, financialYear)) return false;
+      if (selectedSchoolFilter !== 'ALL') return l.schoolId === selectedSchoolFilter;
+      if (selectedTrainerFilter !== 'ALL') return trainerScopedSchoolIds.has(l.schoolId);
+      return orgSchoolIds.has(l.schoolId);
+    });
+  }, [
+    sessionLogs,
+    financialYear,
+    selectedSchoolFilter,
+    selectedTrainerFilter,
+    trainerScopedSchoolIds,
+    orgSchoolIds,
+  ]);
+
+  const availableSessionClasses = useMemo(() => {
+    return Array.from(
+      new Set(
+        scopedSessionLogs.map(
+          (l) => `${(l.standard || '8').trim()}-${(l.division || 'A').trim().toUpperCase()}`
+        )
+      )
+    ).sort();
+  }, [scopedSessionLogs]);
+
+  const classScopedSessionLogs = useMemo(() => {
+    if (selectedSessionClassFilter === 'ALL') return scopedSessionLogs;
+    return scopedSessionLogs.filter(
+      (l) =>
+        `${(l.standard || '8').trim()}-${(l.division || 'A').trim().toUpperCase()}` ===
+        selectedSessionClassFilter
     );
-  }, [sessionLogs, financialYear, selectedSchoolFilter, selectedOrgFilter, schools]);
+  }, [scopedSessionLogs, selectedSessionClassFilter]);
+
+  // Set of session numbers conducted for the active filter scope (Org + FT + School + FY + Class)
+  const conductedSessionNumbers = useMemo(() => {
+    return new Set(classScopedSessionLogs.map((l) => l.sessionNumber));
+  }, [classScopedSessionLogs]);
 
   const conductedCount = conductedSessionNumbers.size;
 
-  const activeOrg = organizations.find((o) => o.code === selectedOrgFilter);
+  const activeOrg = organizations.find(
+    (o) => normalizeOrgCode(o.code) === cleanSelectedOrg
+  );
+
+  const activeScopeBadgeText =
+    selectedSchoolFilter !== 'ALL'
+      ? schools.find((s) => s.id === selectedSchoolFilter)?.name || ''
+      : selectedTrainerFilter !== 'ALL'
+      ? `FT: ${selectedTrainerObj?.fullName || ''}`
+      : activeOrg
+      ? formatOrgName(activeOrg, language)
+      : language === 'mr'
+      ? 'सर्व शाळा (एकत्रित)'
+      : 'All Schools';
 
   const calcPaperMetrics = (pType: 'MKMH' | 'MMAT' | 'ERT') => {
     const pairs = assessmentPairs.filter((p) => {
       if (!matchesFinancialYear(p.financialYear, financialYear)) return false;
       if (p.paperType !== pType || !p.preTest || !p.postTest) return false;
       const student = students.find((s) => s.id === p.studentId);
-      if (selectedOrgFilter !== 'ALL') {
-        if (!student || !orgSchoolIds.has(student.schoolId)) return false;
-      }
-      if (selectedSchoolFilter !== 'ALL') {
-        if (!student || student.schoolId !== selectedSchoolFilter) return false;
-      }
-      return true;
+      if (!student) return false;
+      if (selectedSchoolFilter !== 'ALL') return student.schoolId === selectedSchoolFilter;
+      if (selectedTrainerFilter !== 'ALL') return trainerScopedSchoolIds.has(student.schoolId);
+      return orgSchoolIds.has(student.schoolId);
     });
 
     if (pairs.length === 0) {
@@ -217,14 +324,16 @@ export const AdminDashboard: React.FC = () => {
 
   return (
     <div className="w-full max-w-[1650px] mx-auto space-y-6">
-      {/* Top Hero Banner with Official TRST Brand Guidelines */}
-      <div className="bg-[#233d76] rounded-2xl p-4 sm:p-7 text-white shadow-md border-b-4 border-[#dfaf27] flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 sm:gap-6">
-        <div className="space-y-2 w-full lg:w-auto">
+      {/* Top Hero Banner with Official TRST Brand Guidelines + 60fps Floating Session Photos */}
+      <div className="relative overflow-hidden bg-[#233d76] rounded-2xl p-4 sm:p-7 text-white shadow-md border-b-4 border-[#dfaf27] flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 sm:gap-6">
+        <FloatingPhotoBackdrop logs={scopedSessionLogs} fallbackLogs={sessionLogs} />
+
+        <div className="relative z-10 space-y-2 w-full lg:w-auto">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <span className="text-[10px] sm:text-xs bg-[#dfaf27] text-[#233d76] uppercase tracking-wider font-extrabold px-2.5 py-1 rounded-md shadow-2xs">
               {language === 'mr' ? 'विश्वस्त डॅशबोर्ड' : 'Trust Executive Portal'}
             </span>
-            <span className="text-[10px] sm:text-xs bg-[#1a2d57] text-[#dfaf27] font-bold px-2.5 py-1 rounded-md border border-[#dfaf27]/40">
+            <span className="text-[10px] sm:text-xs bg-[#1a2d57]/90 text-[#dfaf27] font-bold px-2.5 py-1 rounded-md border border-[#dfaf27]/40 backdrop-blur-xs">
               📅{' '}
               {financialYear === 'ALL'
                 ? language === 'mr'
@@ -234,24 +343,24 @@ export const AdminDashboard: React.FC = () => {
                 ? `आर्थिक वर्ष: FY ${financialYear}`
                 : `Financial Year: FY ${financialYear}`}
             </span>
-            <span className="text-[10px] sm:text-xs bg-[#1a2d57] text-[#f0da9a] font-semibold px-2 py-1 rounded-md border border-[#3b5998] flex items-center space-x-1">
+            <span className="text-[10px] sm:text-xs bg-[#1a2d57]/90 text-[#f0da9a] font-semibold px-2 py-1 rounded-md border border-[#3b5998] flex items-center space-x-1 backdrop-blur-xs">
               <ShieldCheck className="w-3 h-3 text-[#dfaf27]" />
               <span>DPDP Act Protected</span>
             </span>
           </div>
 
-          <h1 className="text-lg sm:text-2xl lg:text-3xl font-bold trust-heading tracking-tight leading-snug">
-            {language === 'mr' ? 'संयम प्रकल्प - प्रगती व प्रभाव निरीक्षण' : 'Saiyam Program - Executive Monitoring'}
+          <h1 className="text-lg sm:text-2xl lg:text-3xl font-bold trust-heading tracking-tight leading-snug drop-shadow-xs">
+            {language === 'mr' ? 'संयम प्रकल्प - प्रगती व प्रभाव निरीक्षण' : 'SAIYAM Program - Executive Monitoring'}
           </h1>
-          <p className="text-[#f0da9a] text-[11px] sm:text-sm font-medium">
-            Initiative By : Tarachand Ramnath Seva Trust (TRST), Pune
+          <p className="text-[#f0da9a] text-[11px] sm:text-sm font-medium drop-shadow-xs">
+            Initiative By : Tarachand Ramnath Seva Trust (TRUST), Pune
           </p>
         </div>
 
         {/* 1-Click Clean Excel Export */}
         <button
           onClick={() => exportToExcel(selectedSchoolFilter !== 'ALL' ? selectedSchoolFilter : undefined)}
-          className="w-full sm:w-auto justify-center flex items-center space-x-2 bg-[#dfaf27] hover:bg-[#b88d18] text-[#233d76] font-extrabold px-5 py-3 rounded-xl shadow-md transition-all cursor-pointer whitespace-nowrap active:scale-95 shrink-0"
+          className="relative z-10 w-full sm:w-auto justify-center flex items-center space-x-2 bg-[#dfaf27] hover:bg-[#b88d18] text-[#233d76] font-extrabold px-5 py-3 rounded-xl shadow-md transition-all cursor-pointer whitespace-nowrap active:scale-95 shrink-0"
         >
           <Download className="w-4 h-4 text-[#233d76] stroke-[2.5]" />
           <span className="text-xs sm:text-sm font-bold">
@@ -265,7 +374,7 @@ export const AdminDashboard: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center space-x-2">
             <Building2 className="w-4 h-4 text-[#233d76]" />
-            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+            <span className="text-sm font-bold text-slate-700 uppercase tracking-wider">
               {language === 'mr' ? 'अंमलबजावणी संस्था:' : 'Implementing Organization:'}
             </span>
           </div>
@@ -274,9 +383,10 @@ export const AdminDashboard: React.FC = () => {
             <button
               onClick={() => {
                 setSelectedOrgFilter('ALL');
+                setSelectedTrainerFilter('ALL');
                 setSelectedSchoolFilter('ALL');
               }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-xl text-[13px] font-bold transition-all cursor-pointer ${
                 selectedOrgFilter === 'ALL'
                   ? 'bg-[#233d76] text-white shadow-xs'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -290,9 +400,10 @@ export const AdminDashboard: React.FC = () => {
                 key={org.id}
                 onClick={() => {
                   setSelectedOrgFilter(org.code);
+                  setSelectedTrainerFilter('ALL');
                   setSelectedSchoolFilter('ALL');
                 }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
+                className={`px-3 py-1.5 rounded-xl text-[13px] font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
                   selectedOrgFilter === org.code
                     ? 'bg-[#233d76] text-white shadow-xs'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -305,7 +416,7 @@ export const AdminDashboard: React.FC = () => {
             {/* TRST Organization Management Modal Trigger */}
             <button
               onClick={() => setIsOrgModalOpen(true)}
-              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#f0da9a]/60 hover:bg-[#dfaf27] text-[#233d76] border border-[#dfaf27] transition-all cursor-pointer shadow-2xs ml-auto sm:ml-2"
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-[13px] font-bold bg-[#f0da9a]/60 hover:bg-[#dfaf27] text-[#233d76] border border-[#dfaf27] transition-all cursor-pointer shadow-2xs ml-auto sm:ml-2"
               title={language === 'mr' ? 'संस्था जोडा किंवा व्यवस्थापन करा' : 'Manage Organizations'}
             >
               <Settings className="w-3.5 h-3.5 text-[#233d76]" />
@@ -343,7 +454,7 @@ export const AdminDashboard: React.FC = () => {
         {/* Field Trainers */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#dfaf27] transition-all">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider">
               {language === 'mr' ? 'क्षेत्र प्रशिक्षक' : 'Field Trainers'}
             </span>
             <div className="w-9 h-9 rounded-xl bg-[#233d76]/10 text-[#233d76] flex items-center justify-center font-bold">
@@ -351,20 +462,24 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
           <div className="mt-3 flex items-baseline space-x-2">
-            <span className="text-3xl font-black text-[#233d76]">{dashboardStats.totalFieldTrainers}</span>
-            <span className="text-xs text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-sm">
+            <span className="text-3xl font-black text-[#233d76]">{kpiTrainersCount}</span>
+            <span className="text-sm text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-sm">
               {language === 'mr' ? 'सक्रिय' : 'Active'}
             </span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">
-            {language === 'mr' ? 'शाळांमध्ये प्रत्यक्ष कार्यरत' : 'On-ground field trainers'}
+          <p className="text-[13px] text-slate-500 mt-1">
+            {activeOrg
+              ? `${activeOrg.code} • ${language === 'mr' ? 'नियुक्त प्रशिक्षक' : 'Assigned trainers'}`
+              : language === 'mr'
+              ? 'शाळांमध्ये प्रत्यक्ष कार्यरत'
+              : 'On-ground field trainers'}
           </p>
         </div>
 
         {/* Schools Registered */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#dfaf27] transition-all">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider">
               {language === 'mr' ? 'नोंदणीकृत शाळा' : 'Schools Registered'}
             </span>
             <div className="w-9 h-9 rounded-xl bg-[#dfaf27]/20 text-[#233d76] flex items-center justify-center font-bold">
@@ -372,10 +487,10 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
           <div className="mt-3 flex items-baseline space-x-2">
-            <span className="text-3xl font-black text-[#233d76]">{schools.length}</span>
-            <span className="text-xs text-slate-500 font-medium">{language === 'mr' ? 'शाळा' : 'schools'}</span>
+            <span className="text-3xl font-black text-[#233d76]">{kpiSchoolsCount}</span>
+            <span className="text-sm text-slate-600 font-medium">{language === 'mr' ? 'शाळा' : 'schools'}</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">
+          <p className="text-[13px] text-slate-500 mt-1">
             {language === 'mr' ? 'प्रशिक्षकांनी प्रत्यक्ष नोंदवलेल्या' : 'Registered by field trainers'}
           </p>
         </div>
@@ -383,7 +498,7 @@ export const AdminDashboard: React.FC = () => {
         {/* Sessions Conducted */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#dfaf27] transition-all">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider">
               {language === 'mr' ? 'पूर्ण झालेली सत्रे' : 'Sessions Logged'}
             </span>
             <div className="w-9 h-9 rounded-xl bg-[#233d76]/10 text-[#233d76] flex items-center justify-center font-bold">
@@ -391,18 +506,18 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
           <div className="mt-3 flex items-baseline space-x-2">
-            <span className="text-3xl font-black text-[#233d76]">{sessionLogs.length}</span>
-            <span className="text-xs text-slate-500 font-medium">/ 25 {language === 'mr' ? 'सत्रे' : 'sessions'}</span>
+            <span className="text-3xl font-black text-[#233d76]">{kpiSessionsCount}</span>
+            <span className="text-sm text-slate-600 font-medium">{language === 'mr' ? 'पूर्ण सत्रे' : 'completed'}</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">
-            {language === 'mr' ? 'संयम आराखडा संच' : 'Curriculum progression'}
+          <p className="text-[13px] text-slate-500 mt-1">
+            {language === 'mr' ? 'वर्गनिहाय पूर्ण झालेली सत्रे' : 'Class-wise sessions completed'}
           </p>
         </div>
 
         {/* Students Enrolled */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#dfaf27] transition-all">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider">
               {language === 'mr' ? 'नोंदवलेले विद्यार्थी' : 'Students Enrolled'}
             </span>
             <div className="w-9 h-9 rounded-xl bg-[#dfaf27]/20 text-[#233d76] flex items-center justify-center font-bold">
@@ -410,17 +525,17 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
           <div className="mt-3 flex items-baseline space-x-2">
-            <span className="text-3xl font-black text-[#233d76]">{dashboardStats.totalStudents}</span>
-            <span className="text-xs text-slate-500 font-medium">{language === 'mr' ? 'विद्यार्थी' : 'students'}</span>
+            <span className="text-3xl font-black text-[#233d76]">{kpiStudentsCount}</span>
+            <span className="text-sm text-slate-600 font-medium">{language === 'mr' ? 'विद्यार्थी' : 'students'}</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">
+          <p className="text-[13px] text-slate-500 mt-1">
             {language === 'mr' ? 'गठ्ठा क्र. S-1 ते S-N' : 'Paper bundle mapped'}
           </p>
         </div>
       </div>
 
-      {/* Unified School & Progress Scope Control Bar (Controls Both Analytics & Curriculum) */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+      {/* Unified FT & School Scope Control Bar (Controls Both Analytics & Curriculum) */}
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-6">
         <div className="flex items-center space-x-3">
           <div className="w-9 h-9 rounded-xl bg-[#233d76] text-[#dfaf27] flex items-center justify-center font-bold shrink-0 shadow-2xs">
             <Building2 className="w-5 h-5" />
@@ -428,25 +543,59 @@ export const AdminDashboard: React.FC = () => {
           <div>
             <div className="flex items-center space-x-2">
               <h3 className="text-sm font-bold text-slate-900 leading-tight">
-                {language === 'mr' ? 'शाळा व्याप्ती निवड (विश्लेषण व सत्रे)' : 'School Scope Filter (Analytics & Sessions)'}
+                {language === 'mr'
+                  ? 'प्रशिक्षक (FT) व शाळा व्याप्ती निवड (विश्लेषण व सत्रे)'
+                  : 'FT & School Scope Filter (Analytics & Sessions)'}
               </h3>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                 {language === 'mr' ? 'दोन्ही विभागांसाठी समान' : 'Syncs Both Sections'}
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              {selectedSchoolFilter === 'ALL'
+              {selectedSchoolFilter !== 'ALL'
                 ? language === 'mr'
-                  ? `सर्व ${orgSchools.length} शाळांमधील चाचणी निकाल व २५ सत्रांची प्रगती एकत्रित दाखवत आहे.`
-                  : `Showing aggregated test deltas & 25-session progress across all ${orgSchools.length} schools.`
+                  ? `सध्या निवडलेली शाळा: ${schools.find((s) => s.id === selectedSchoolFilter)?.name || ''} • चाचण्या व सत्रे अपडेट झाली आहेत.`
+                  : `Active School: ${schools.find((s) => s.id === selectedSchoolFilter)?.name || ''} • Test analytics & 25 sessions updated.`
+                : selectedTrainerFilter !== 'ALL'
+                ? language === 'mr'
+                  ? `सध्या निवडलेले FT: ${selectedTrainerObj?.fullName || ''} (${trainerScopedSchools.length} शाळा)`
+                  : `Active FT: ${selectedTrainerObj?.fullName || ''} (${trainerScopedSchools.length} schools) • Analytics & sessions updated.`
                 : language === 'mr'
-                ? `सध्या निवडलेली शाळा: ${schools.find((s) => s.id === selectedSchoolFilter)?.name || ''} • चाचण्या व सत्रे आपोआप अपडेट झाली आहेत.`
-                : `Active School: ${schools.find((s) => s.id === selectedSchoolFilter)?.name || ''} • Test analytics & 25 sessions updated.`}
+                ? `सर्व ${orgSchools.length} शाळांमधील चाचणी निकाल व २५ सत्रांची प्रगती एकत्रित दाखवत आहे.`
+                : `Showing aggregated test deltas & 25-session progress across ${orgSchools.length} schools.`}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2 shrink-0">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+          {/* FT Filter Dropdown */}
+          <div className="flex items-center space-x-2 text-xs bg-slate-50 px-3 py-2 rounded-xl border border-slate-300 w-full sm:w-auto shadow-2xs">
+            <Users className="w-4 h-4 text-[#233d76] shrink-0" />
+            <select
+              id="admin-ft-scope-filter"
+              name="ftScope"
+              aria-label={language === 'mr' ? 'प्रशिक्षक (FT) निवडा' : 'Select Field Trainer'}
+              value={selectedTrainerFilter}
+              onChange={(e) => {
+                setSelectedTrainerFilter(e.target.value);
+                setSelectedSchoolFilter('ALL');
+              }}
+              className="bg-transparent font-bold text-[#233d76] focus:outline-hidden cursor-pointer text-xs w-full sm:w-auto"
+            >
+              <option value="ALL">
+                {language === 'mr'
+                  ? `👤 सर्व FT (${orgTrainers.length})`
+                  : `👤 All FTs (${orgTrainers.length})`}
+              </option>
+              {orgTrainers.map((tr) => (
+                <option key={tr.id} value={tr.id}>
+                  {tr.fullName}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* School Filter Dropdown */}
           <div className="flex items-center space-x-2 text-xs bg-slate-50 px-3 py-2 rounded-xl border border-slate-300 w-full sm:w-auto shadow-2xs">
             <Filter className="w-4 h-4 text-[#233d76] shrink-0" />
             <select
@@ -458,9 +607,9 @@ export const AdminDashboard: React.FC = () => {
               className="bg-transparent font-bold text-[#233d76] focus:outline-hidden cursor-pointer text-xs w-full sm:w-auto"
             >
               <option value="ALL">
-                {language === 'mr' ? '🏫 सर्व शाळा (एकत्रित)' : '🏫 All Schools (Aggregated)'} ({orgSchools.length})
+                {language === 'mr' ? '🏫 सर्व शाळा (एकत्रित)' : '🏫 All Schools (Aggregated)'} ({trainerScopedSchools.length})
               </option>
-              {orgSchools.map((s) => (
+              {trainerScopedSchools.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.village})
                 </option>
@@ -468,12 +617,15 @@ export const AdminDashboard: React.FC = () => {
             </select>
           </div>
 
-          {selectedSchoolFilter !== 'ALL' && (
+          {(selectedSchoolFilter !== 'ALL' || selectedTrainerFilter !== 'ALL') && (
             <button
               type="button"
-              onClick={() => setSelectedSchoolFilter('ALL')}
+              onClick={() => {
+                setSelectedTrainerFilter('ALL');
+                setSelectedSchoolFilter('ALL');
+              }}
               className="p-2 text-slate-400 hover:text-rose-600 rounded-xl hover:bg-slate-100 transition-colors border border-slate-200 cursor-pointer"
-              title={language === 'mr' ? 'सर्व शाळा रीसेट करा' : 'Reset to All Schools'}
+              title={language === 'mr' ? 'सर्व FT व शाळा रीसेट करा' : 'Reset FT & School filters'}
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -482,7 +634,7 @@ export const AdminDashboard: React.FC = () => {
       </div>
 
       {/* Main Executive Content: 2-Column Balanced Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Left Column (8 cols): Pre vs Post Impact Engine & Assessment Records */}
         <div className="lg:col-span-8 space-y-6">
           <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-7 shadow-xs">
@@ -507,11 +659,7 @@ export const AdminDashboard: React.FC = () => {
               <div className="flex items-center space-x-2 shrink-0">
                 <span className="text-xs font-bold text-[#233d76] bg-[#f0da9a]/50 px-3 py-1.5 rounded-xl border border-[#dfaf27]/40 flex items-center space-x-1.5">
                   <Building2 className="w-3.5 h-3.5 text-[#233d76]" />
-                  <span>
-                    {selectedSchoolFilter === 'ALL'
-                      ? language === 'mr' ? 'सर्व शाळा (एकत्रित)' : 'All Schools'
-                      : schools.find((s) => s.id === selectedSchoolFilter)?.name || ''}
-                  </span>
+                  <span>{activeScopeBadgeText}</span>
                 </span>
               </div>
             </div>
@@ -840,10 +988,10 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Column (4 cols): Curriculum Progression Roadmap & Trust Governance */}
-        <div className="lg:col-span-4 space-y-5">
+        {/* Right Column (4 cols): Curriculum Progression Roadmap */}
+        <div className="lg:col-span-4 flex flex-col">
           {/* 25-Session Curriculum Framework */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex-1 flex flex-col">
             <div className="flex items-center justify-between pb-3.5 border-b border-slate-100">
               <div className="flex items-center space-x-2.5">
                 <div className="w-8 h-8 rounded-lg bg-[#233d76]/10 text-[#233d76] flex items-center justify-center font-bold">
@@ -861,11 +1009,7 @@ export const AdminDashboard: React.FC = () => {
               <div className="flex items-center space-x-2 shrink-0">
                 <span className="text-xs font-bold text-[#233d76] bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 hidden sm:inline-flex items-center space-x-1">
                   <Building2 className="w-3 h-3 text-[#233d76]" />
-                  <span className="truncate max-w-[120px]">
-                    {selectedSchoolFilter === 'ALL'
-                      ? language === 'mr' ? 'सर्व शाळा' : 'All Schools'
-                      : schools.find((s) => s.id === selectedSchoolFilter)?.name || ''}
-                  </span>
+                  <span className="truncate max-w-[140px]">{activeScopeBadgeText}</span>
                 </span>
                 <span className="font-mono text-xs font-bold bg-[#f0da9a]/60 text-[#233d76] px-2 py-0.5 rounded-md border border-[#dfaf27]/40">
                   {conductedCount} / 25
@@ -890,6 +1034,37 @@ export const AdminDashboard: React.FC = () => {
                 />
               </div>
             </div>
+
+            {/* Class Filter Dropdown inside Curriculum Architecture */}
+            {availableSessionClasses.length > 0 && (
+              <div className="mt-3 flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+                <span className="text-[11px] font-bold text-slate-600">
+                  {language === 'mr' ? 'वर्गानुसार सत्रे पहा:' : 'Filter by Class:'}
+                </span>
+                <select
+                  aria-label={language === 'mr' ? 'वर्ग निवडा' : 'Filter sessions by class'}
+                  value={
+                    selectedSessionClassFilter === 'ALL' ||
+                    availableSessionClasses.includes(selectedSessionClassFilter)
+                      ? selectedSessionClassFilter
+                      : 'ALL'
+                  }
+                  onChange={(e) => setSelectedSessionClassFilter(e.target.value)}
+                  className="text-xs font-bold text-[#233d76] bg-white border border-slate-300 rounded-lg px-2.5 py-1 focus:outline-hidden focus:ring-2 focus:ring-[#233d76] cursor-pointer"
+                >
+                  <option value="ALL">
+                    {language === 'mr'
+                      ? `सर्व वर्ग (${scopedSessionLogs.length} नोंदी)`
+                      : `All Classes (${scopedSessionLogs.length} logs)`}
+                  </option>
+                  {availableSessionClasses.map((ck) => (
+                    <option key={ck} value={ck}>
+                      {language === 'mr' ? `इयत्ता ${ck}` : `Class ${ck}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Phase Filter Tabs */}
             <div className="grid grid-cols-4 gap-1 mt-3 bg-slate-100 p-1 rounded-xl text-[11px] font-bold text-center">
@@ -962,7 +1137,7 @@ export const AdminDashboard: React.FC = () => {
                   <strong>{language === 'mr' ? 'टप्पा ३ (सत्रे १९-२५): ' : 'Phase 3 (Sessions 19-25): '}</strong>
                   {language === 'mr'
                     ? 'निर्णयक्षमता, स्व-नियंत्रण (संयम), सामूहिक चिंतन व अंतिम मूल्यमापन.'
-                    : 'Decision making, self-control (Saiyam), group reflection & outcome evaluation.'}
+                    : 'Decision making, self-control (SAIYAM), group reflection & outcome evaluation.'}
                 </p>
               )}
               {curriculumPhaseFilter === 'ALL' && (
@@ -976,9 +1151,12 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             {/* Scrollable Session List */}
-            <div className="mt-3.5 space-y-2 max-h-[460px] overflow-y-auto pr-1">
+            <div className="mt-3.5 space-y-2 max-h-[460px] lg:max-h-none lg:flex-1 lg:basis-0 lg:min-h-[360px] overflow-y-auto pr-1">
               {phaseFilteredSessions.map((s) => {
-                const isConducted = conductedSessionNumbers.has(s.sessionNumber);
+                const matchingLogs = classScopedSessionLogs.filter(
+                  (l) => l.sessionNumber === s.sessionNumber
+                );
+                const isConducted = matchingLogs.length > 0;
                 const title = language === 'mr' ? (s.titleMr || s.sessionNameMr) : (s.titleEn || s.sessionNameEn);
                 const subTitle = language === 'mr' ? (s.titleEn || s.sessionNameEn) : (s.titleMr || s.sessionNameMr);
                 const desc = language === 'mr' ? s.descriptionMr : s.descriptionEn;
@@ -987,9 +1165,12 @@ export const AdminDashboard: React.FC = () => {
                 return (
                   <div
                     key={s.sessionNumber}
+                    onClick={() => {
+                      if (matchingLogs.length > 0) setInspectedSessionLog(matchingLogs[0]);
+                    }}
                     className={`p-3 rounded-xl border transition-all text-xs ${
                       isConducted
-                        ? 'bg-emerald-50/50 border-emerald-200'
+                        ? 'bg-emerald-50/50 border-emerald-200 hover:border-[#233d76] cursor-pointer'
                         : 'bg-white border-slate-200 hover:border-slate-300'
                     }`}
                   >
@@ -1040,102 +1221,47 @@ export const AdminDashboard: React.FC = () => {
                         {desc}
                       </p>
                     )}
+
+                    {/* Class-wise conducted chips (click to inspect details & photos) */}
+                    {matchingLogs.length > 0 && (
+                      <div className="mt-2 pt-2 border-t border-emerald-200/70 flex flex-wrap gap-1.5">
+                        {matchingLogs.map((log) => {
+                          const std = (log.standard || '8').trim();
+                          const div = (log.division || 'A').trim().toUpperCase();
+                          const schName = schools.find((sc) => sc.id === log.schoolId)?.name || '';
+                          const photoCount = (log.media || []).filter((m) =>
+                            isSafeMediaUrl(m.fileUrl)
+                          ).length;
+                          return (
+                            <button
+                              key={log.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspectedSessionLog(log);
+                              }}
+                              className="inline-flex items-center space-x-1.5 text-[10px] font-bold bg-white hover:bg-[#233d76] text-[#233d76] hover:text-white border border-emerald-300 hover:border-[#233d76] px-2 py-1 rounded-lg transition-colors cursor-pointer shadow-2xs"
+                              title={language === 'mr' ? 'सत्र तपशील व फोटो पहा' : 'View session details & photos'}
+                            >
+                              <span>
+                                {language === 'mr' ? `इयत्ता ${std}-${div}` : `Class ${std}-${div}`}
+                              </span>
+                              {selectedSchoolFilter === 'ALL' && schName && (
+                                <span className="opacity-75 truncate max-w-[90px]">• {schName}</span>
+                              )}
+                              <span className="inline-flex items-center space-x-0.5 text-emerald-700">
+                                <ImageIcon className="w-3 h-3" />
+                                <span>{photoCount}</span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
-          </div>
-
-          {/* Trust Verification Standards: Compact & Collapsible */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-            <button
-              type="button"
-              onClick={() => setIsStandardsOpen(!isStandardsOpen)}
-              className="w-full flex items-center justify-between text-left cursor-pointer"
-            >
-              <div className="flex items-center space-x-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold shrink-0 border border-emerald-200">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                </div>
-                <div>
-                  <h4 className="font-bold text-slate-900 text-xs trust-heading">
-                    {language === 'mr' ? 'विश्वस्त पडताळणी मानके (४ निकष)' : 'Trust Verification Standards (4 Checks)'}
-                  </h4>
-                  <p className="text-[10px] text-slate-500">
-                    {language === 'mr' ? 'ऑन-ग्राउंड पारदर्शकता व DPDP अनुपालन' : 'Audit, compliance & evidence checklist'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center space-x-1 text-xs font-bold text-[#233d76]">
-                <span>{isStandardsOpen ? (language === 'mr' ? 'लपवा' : 'Hide') : (language === 'mr' ? 'तपासा' : 'View')}</span>
-                {isStandardsOpen ? (
-                  <ChevronUp className="w-4 h-4 text-[#dfaf27]" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-[#dfaf27]" />
-                )}
-              </div>
-            </button>
-
-            {isStandardsOpen && (
-              <div className="mt-3.5 pt-3.5 border-t border-slate-100 space-y-2.5 text-xs animate-fadeIn">
-                <div className="flex items-start space-x-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span className="text-slate-700">
-                    {language === 'mr' ? (
-                      <>
-                        <strong>मुख्याध्यापक सही व शिक्का:</strong> प्रत्येक शाळेचे अधिकृत संमतीपत्र व सत्र पूर्तता पत्रक.
-                      </>
-                    ) : (
-                      <>
-                        <strong>HM Sign & Stamp:</strong> Official school consent letter and session completion certificate.
-                      </>
-                    )}
-                  </span>
-                </div>
-                <div className="flex items-start space-x-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span className="text-slate-700">
-                    {language === 'mr' ? (
-                      <>
-                        <strong>DPDP Act (2023) अनुपालन:</strong> अल्पवयीन विद्यार्थ्यांची ओळख गोपनीय (S-1 ते S-N गट क्रमांक).
-                      </>
-                    ) : (
-                      <>
-                        <strong>DPDP Act (2023) Compliance:</strong> Minor student identities masked via S-1 to S-N bundle codes.
-                      </>
-                    )}
-                  </span>
-                </div>
-                <div className="flex items-start space-x-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span className="text-slate-700">
-                    {language === 'mr' ? (
-                      <>
-                        <strong>३ मूल्यांकन चाचण्या (९५ प्रश्न):</strong> चाचणी १ (३०), चाचणी २ (३०), चाचणी ३ (३५) - रुब्रिक वेटेज व प्रोरिटेड स्कोअरिंग.
-                      </>
-                    ) : (
-                      <>
-                        <strong>3 Standardized Papers (95 Qs):</strong> Paper 1 (30), Paper 2 (30), Paper 3 (35) with rubric weightage.
-                      </>
-                    )}
-                  </span>
-                </div>
-                <div className="flex items-start space-x-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span className="text-slate-700">
-                    {language === 'mr' ? (
-                      <>
-                        <strong>सत्र छायाचित्रे पुरावा:</strong> प्रत्येक वर्गाचे प्रत्यक्ष उपस्थिती व सत्राचे फोटो.
-                      </>
-                    ) : (
-                      <>
-                        <strong>Session Media Evidence:</strong> Classroom photo proof and session attendance records.
-                      </>
-                    )}
-                  </span>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </div>
@@ -1147,6 +1273,199 @@ export const AdminDashboard: React.FC = () => {
           onClose={() => setIsOrgModalOpen(false)}
         />
       )}
+
+      {/* Session Details & Evidence Photos Modal */}
+      {inspectedSessionLog && (() => {
+        const log = inspectedSessionLog;
+        const schoolObj = schools.find((s) => s.id === log.schoolId);
+        const trainerObj = users.find(
+          (u) =>
+            u.id === log.conductedBy ||
+            u.authUserId === log.conductedBy ||
+            u.id === schoolObj?.assignedTrainerId
+        );
+        const sMeta = masterSessions.find((s) => s.sessionNumber === log.sessionNumber);
+        const siblingLogs = classScopedSessionLogs.filter(
+          (l) => l.sessionNumber === log.sessionNumber
+        );
+        const validPhotos = (log.media || []).filter(
+          (m) => isSafeMediaUrl(m.fileUrl) && !m.fileUrl.includes('example.com')
+        );
+        const std = (log.standard || '8').trim();
+        const div = (log.division || 'A').trim().toUpperCase();
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+              {/* Modal Header */}
+              <div className="bg-[#233d76] px-5 py-4 text-white flex items-start justify-between gap-3 shrink-0">
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-black bg-[#dfaf27] text-[#233d76] px-2 py-0.5 rounded-md">
+                      {language === 'mr' ? `सत्र ${log.sessionNumber}` : `Session ${log.sessionNumber}`}
+                    </span>
+                    <span className="text-[11px] font-bold bg-white/15 text-white px-2 py-0.5 rounded-md">
+                      {language === 'mr' ? `इयत्ता ${std}-${div}` : `Class ${std}-${div}`}
+                    </span>
+                    {schoolObj && (
+                      <span className="text-[11px] text-[#f0da9a] font-semibold">
+                        • {schoolObj.name}
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="font-bold text-base mt-1.5 leading-snug">
+                    {sMeta
+                      ? language === 'mr'
+                        ? sMeta.titleMr || sMeta.sessionNameMr
+                        : sMeta.titleEn || sMeta.sessionNameEn
+                      : `Session ${log.sessionNumber}`}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectedSessionLog(null)}
+                  className="text-slate-200 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Class Switcher Pills if multiple classes logged this session */}
+              {siblingLogs.length > 1 && (
+                <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-1.5 shrink-0">
+                  <span className="text-[11px] font-bold text-slate-500 mr-1">
+                    {language === 'mr' ? 'वर्ग बदला:' : 'Switch Class:'}
+                  </span>
+                  {siblingLogs.map((sl) => {
+                    const slStd = (sl.standard || '8').trim();
+                    const slDiv = (sl.division || 'A').trim().toUpperCase();
+                    const slSchool = schools.find((s) => s.id === sl.schoolId)?.name;
+                    const active = sl.id === log.id;
+                    return (
+                      <button
+                        key={sl.id}
+                        type="button"
+                        onClick={() => setInspectedSessionLog(sl)}
+                        className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#233d76] text-white border-[#233d76]'
+                            : 'bg-white text-slate-700 border-slate-300 hover:border-[#233d76]'
+                        }`}
+                      >
+                        {slStd}-{slDiv}
+                        {selectedSchoolFilter === 'ALL' && slSchool ? ` (${slSchool})` : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Modal Body */}
+              <div className="p-5 space-y-4 overflow-y-auto">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                      {language === 'mr' ? 'दिनांक' : 'Date'}
+                    </span>
+                    <span className="font-bold text-slate-900 mt-0.5 inline-flex items-center space-x-1">
+                      <Calendar className="w-3.5 h-3.5 text-[#233d76]" />
+                      <span>{log.conductedDate}</span>
+                    </span>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                      {language === 'mr' ? 'कालावधी' : 'Duration'}
+                    </span>
+                    <span className="font-bold text-slate-900 mt-0.5 inline-flex items-center space-x-1">
+                      <Clock className="w-3.5 h-3.5 text-[#233d76]" />
+                      <span>{log.durationMinutes} min</span>
+                    </span>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                      {language === 'mr' ? 'एकूण उपस्थिती' : 'Attendance'}
+                    </span>
+                    <span className="font-black text-[#233d76] mt-0.5 block">
+                      {log.totalAttendance}{' '}
+                      <span className="font-medium text-slate-500 text-[11px]">
+                        ({log.girlsPresent}G / {log.boysPresent}B)
+                      </span>
+                    </span>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                      {language === 'mr' ? 'प्रशिक्षक' : 'Field Trainer'}
+                    </span>
+                    <span className="font-bold text-slate-900 mt-0.5 block truncate">
+                      {trainerObj?.fullName || schoolObj?.assignedTrainerName || '—'}
+                    </span>
+                  </div>
+                </div>
+
+                {(log.toolsUsed || log.specialNotes) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                        {language === 'mr' ? 'वापरलेले साहित्य / साधने' : 'Tools Used'}
+                      </span>
+                      <p className="text-slate-800 font-medium">{log.toolsUsed || '—'}</p>
+                    </div>
+                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                        {language === 'mr' ? 'विशेष नोंदी / निरीक्षणे' : 'Special Notes'}
+                      </span>
+                      <p className="text-slate-800 font-medium">{log.specialNotes || '—'}</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Photos Section */}
+                <div>
+                  <h4 className="text-xs font-extrabold text-[#233d76] uppercase tracking-wider mb-2 flex items-center space-x-1.5">
+                    <ImageIcon className="w-4 h-4 text-[#dfaf27]" />
+                    <span>
+                      {language === 'mr'
+                        ? `सत्र छायाचित्रे (${validPhotos.length})`
+                        : `Session Evidence Photos (${validPhotos.length})`}
+                    </span>
+                  </h4>
+
+                  {validPhotos.length === 0 ? (
+                    <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-6 text-center text-xs text-slate-500">
+                      {language === 'mr'
+                        ? 'या सत्रासाठी फोटो अपलोड केलेले नाहीत.'
+                        : 'No photos attached for this session.'}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {validPhotos.map((media, idx) => (
+                        <div
+                          key={media.id || idx}
+                          className="rounded-xl overflow-hidden border border-slate-200 bg-slate-100"
+                        >
+                          <img
+                            src={media.fileUrl}
+                            alt={media.fileName || `Session ${log.sessionNumber} Photo ${idx + 1}`}
+                            className="w-full h-52 object-cover"
+                          />
+                          <div className="px-3 py-1.5 bg-white border-t border-slate-200 flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                            <span>
+                              {language === 'mr' ? `सत्र फोटो ${idx + 1}` : `Session Photo ${idx + 1}`}
+                            </span>
+                            {media.uploadedAt && (
+                              <span className="text-slate-400">{media.uploadedAt.split('T')[0]}</span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

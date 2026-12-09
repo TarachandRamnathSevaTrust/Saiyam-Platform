@@ -66,3 +66,19 @@
 .animate-toast-flash {
   animation: toastFlash 0.9s ease-out both;
 }
+
+@keyframes heroFloatLeftToRight {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0%, 0, 0);
+  }
+}
+
+.animate-hero-float-ltr {
+  will-change: transform;
+  backface-visibility: hidden;
+  transform: translate3d(-50%, 0, 0);
+  animation: heroFloatLeftToRight var(--hero-float-duration, 36s) linear infinite;
+}

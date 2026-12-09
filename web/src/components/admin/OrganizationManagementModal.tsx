@@ -7,17 +7,14 @@ import {
   Check,
   ShieldCheck,
   Phone,
-  Mail,
   User,
   Trash2,
-  LogIn,
   Edit2,
   UserPlus,
   CheckCircle2,
   RefreshCw,
-  Sparkles,
 } from 'lucide-react';
-import { Organization, UserProfile } from '@saiyam/shared';
+import { Organization } from '@saiyam/shared';
 import { formatOrgName, generateOrgCode } from '../../lib/formatters';
 import { getCoordinatorCandidates, findUserAssignmentConflict } from '../../lib/userGuards';
 
@@ -280,7 +277,7 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
               </h3>
               <p className="text-[11px] text-[#f0da9a]">
                 {language === 'mr'
-                  ? 'TRST द्वारे सर्व भागीदार संस्था व समन्वयक खात्यांचे थेट नियंत्रण'
+                  ? 'TRUST द्वारे सर्व भागीदार संस्था व समन्वयक खात्यांचे थेट नियंत्रण'
                   : 'Manage partner organizations and assign coordinator login users'}
               </p>
             </div>
@@ -414,7 +411,7 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
                     onChange={(e) => setOrgType(e.target.value as any)}
                     className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-bold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
                   >
-                    <option value="IN_HOUSE">{language === 'mr' ? '🏛️ थेट TRST (अंतर्गत)' : '🏛️ In-House (TRST Direct)'}</option>
+                    <option value="IN_HOUSE">{language === 'mr' ? '🏛️ थेट TRUST (अंतर्गत)' : '🏛️ In-House (TRUST Direct)'}</option>
                     <option value="PARTNER_NGO">{language === 'mr' ? '🤝 भागीदार स्वयंसेवी संस्था' : '🤝 Partner NGO'}</option>
                     <option value="ACADEMIC_INSTITUTE">{language === 'mr' ? '📘 शैक्षणिक / संशोधन संस्था' : '📘 Academic / Research Institute'}</option>
                     <option value="GOVERNMENT">{language === 'mr' ? '🏛️ शासकीय संस्था' : '🏛️ Government Body'}</option>
@@ -797,7 +794,7 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
         <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-100 flex justify-between items-center text-xs text-slate-500">
           <span className="flex items-center space-x-1.5">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            <span>TRST Governance & Organization Master</span>
+            <span>TRUST Governance & Organization Master</span>
           </span>
           <button
             onClick={onClose}

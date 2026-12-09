@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { SchoolRegistrationModal } from './SchoolRegistrationModal';
 import { AdminSupervisionTables } from '../admin/AdminSupervisionTables';
 import { PendingDot } from '../common/PendingDot';
 import { getScopedSchoolsForUser } from '../../lib/userGuards';
+import { matchesFinancialYear } from '../../lib/formatters';
+import { FloatingPhotoBackdrop } from '../common/FloatingPhotoBackdrop';
 import {
   Building2,
   Plus,
@@ -12,7 +14,6 @@ import {
   ClipboardCheck,
   BookOpen,
   FileText,
-  Calendar,
   Frown,
 } from 'lucide-react';
 
@@ -27,6 +28,7 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
     selectedSchool,
     setSelectedSchool,
     language,
+    financialYear,
     currentUser,
     sessionLogs,
     schoolDocuments,
@@ -35,30 +37,42 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
 
   const isTrustAdmin = currentUser.role === 'TRUST_ADMIN';
 
+  // Strictly scope schools by role, organization, and active Financial Year
+  const visibleSchools = getScopedSchoolsForUser(schools, currentUser, organizations).filter((s) =>
+    matchesFinancialYear(s.financialYear, financialYear)
+  );
+
+  // Collect session logs belonging to this FT / their visible schools
+  const ftSessionLogs = useMemo(() => {
+    const visibleSchoolIds = new Set(visibleSchools.map((s) => s.id));
+    return (sessionLogs || []).filter(
+      (l) => visibleSchoolIds.has(l.schoolId) || l.conductedBy === currentUser.id
+    );
+  }, [visibleSchools, sessionLogs, currentUser.id]);
+
   // For Trust Admins, render the rich Audit & Raw Data Tables suite for Schools, Trainers, and Students
   if (isTrustAdmin) {
     return <AdminSupervisionTables onNavigateToTab={onNavigateToTab} />;
   }
 
-  // Strictly scope schools by role & organization (ID + normalized code)
-  const visibleSchools = getScopedSchoolsForUser(schools, currentUser, organizations);
-
   return (
     <div className="space-y-6 w-full">
       {/* Top Trainer Bar (Only shown for Field Trainers who conduct visits) */}
       {!isTrustAdmin ? (
-        <div className="bg-[#233d76] text-white p-5 rounded-2xl shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div>
-            <span className="text-xs font-bold text-[#dfaf27] uppercase tracking-wider block">
+        <div className="relative overflow-hidden bg-[#233d76] text-white p-5 rounded-2xl shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <FloatingPhotoBackdrop logs={ftSessionLogs} />
+
+          <div className="relative z-10">
+            <span className="text-xs font-bold text-[#dfaf27] uppercase tracking-wider block drop-shadow-xs">
               {language === 'mr' ? 'क्षेत्र प्रशिक्षक' : 'Field Trainer'}
             </span>
-            <h2 className="text-lg font-bold trust-heading mt-0.5">{currentUser.fullName}</h2>
+            <h2 className="text-lg font-bold trust-heading mt-0.5 drop-shadow-xs">{currentUser.fullName}</h2>
           </div>
 
           {/* Only Field Trainers can add schools */}
           <button
             onClick={() => setIsModalOpen(true)}
-            className="flex items-center space-x-2 bg-[#dfaf27] hover:bg-[#b88d18] text-[#233d76] font-extrabold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-xs transition-colors cursor-pointer"
+            className="relative z-10 flex items-center space-x-2 bg-[#dfaf27] hover:bg-[#b88d18] text-[#233d76] font-extrabold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-xs transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
             <span>{language === 'mr' ? 'शाळा नोंदणी करा' : 'Register School'}</span>
@@ -157,12 +171,10 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
 
                   <div className="flex items-center justify-between sm:flex-col sm:items-end gap-2 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
                     {(() => {
-                      const distinctSessionsCount = new Set(
-                        (sessionLogs || [])
-                          .filter((l) => l.schoolId === school.id)
-                          .map((l) => l.sessionNumber)
-                      ).size;
-                      const count = distinctSessionsCount || school.completedSessionsCount || 0;
+                      const classSessionsCount = (sessionLogs || []).filter(
+                        (l) => l.schoolId === school.id
+                      ).length;
+                      const count = classSessionsCount || school.completedSessionsCount || 0;
                       return (
                         <span
                           className={`text-xs font-bold px-2.5 py-1 rounded-full border transition-colors whitespace-nowrap ${
@@ -171,7 +183,12 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
                               : 'bg-[#f0da9a]/60 text-[#233d76] border-[#dfaf27]/40'
                           }`}
                         >
-                          {count} / 25 {language === 'mr' ? 'सत्रे पूर्ण' : 'Sessions Done'}
+                          {count}{' '}
+                          {language === 'mr'
+                            ? 'सत्रे नोंदवली'
+                            : count === 1
+                            ? 'Session Logged'
+                            : 'Sessions Logged'}
                         </span>
                       );
                     })()}
@@ -186,6 +203,24 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
                   <button
                     onClick={() => {
                       setSelectedSchool(school);
+                      onNavigateToTab?.('SESSIONS');
+                    }}
+                    className="p-3 sm:p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-[#f0da9a]/30 hover:border-[#dfaf27] flex flex-col items-center justify-center text-center transition-all cursor-pointer group"
+                  >
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#233d76]/10 text-[#233d76] flex items-center justify-center mb-1 group-hover:scale-105 transition-transform">
+                      <BookOpen className="w-4 h-4 text-[#233d76]" />
+                    </div>
+                    <span className="text-xs font-bold text-slate-800">
+                      {language === 'mr' ? '१. सत्रे' : '1. Sessions'}
+                    </span>
+                    <span className="text-[10px] text-slate-500 mt-0.5 truncate max-w-full">
+                      {language === 'mr' ? 'वर्गनिहाय नोंदी' : '25 Logs & Media'}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setSelectedSchool(school);
                       onNavigateToTab?.('STUDENTS');
                     }}
                     className="p-3 sm:p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-[#f0da9a]/30 hover:border-[#dfaf27] flex flex-col items-center justify-center text-center transition-all cursor-pointer group"
@@ -194,7 +229,7 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
                       <Users className="w-4 h-4 text-[#233d76]" />
                     </div>
                     <span className="text-xs font-bold text-slate-800">
-                      {language === 'mr' ? '१. विद्यार्थी यादी' : '1. Students'}
+                      {language === 'mr' ? '२. विद्यार्थी यादी' : '2. Student Roster'}
                     </span>
                     <span className="text-[10px] text-slate-500 mt-0.5 truncate max-w-full">
                       {isTrustAdmin ? (language === 'mr' ? 'तपासा' : 'View') : (language === 'mr' ? 'नोंदणी व बंडल' : 'Roster')}
@@ -212,28 +247,10 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
                       <ClipboardCheck className="w-4 h-4 text-[#233d76]" />
                     </div>
                     <span className="text-xs font-bold text-slate-800">
-                      {language === 'mr' ? '२. चाचण्या' : '2. Tests'}
+                      {language === 'mr' ? '३. पूर्व / उत्तर चाचण्या' : '3. Pre / Post'}
                     </span>
                     <span className="text-[10px] text-slate-500 mt-0.5 truncate max-w-full">
-                      {language === 'mr' ? 'पूर्व / उत्तर' : 'Pre / Post'}
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      setSelectedSchool(school);
-                      onNavigateToTab?.('SESSIONS');
-                    }}
-                    className="p-3 sm:p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-[#f0da9a]/30 hover:border-[#dfaf27] flex flex-col items-center justify-center text-center transition-all cursor-pointer group"
-                  >
-                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#233d76]/10 text-[#233d76] flex items-center justify-center mb-1 group-hover:scale-105 transition-transform">
-                      <BookOpen className="w-4 h-4 text-[#233d76]" />
-                    </div>
-                    <span className="text-xs font-bold text-slate-800">
-                      {language === 'mr' ? '३. २५ सत्रे' : '3. Sessions'}
-                    </span>
-                    <span className="text-[10px] text-slate-500 mt-0.5 truncate max-w-full">
-                      {language === 'mr' ? 'नोंदी व फोटो' : '25 Logs & Media'}
+                      {language === 'mr' ? 'चाचणी नोंदी' : 'Tests'}
                     </span>
                   </button>
                 </div>

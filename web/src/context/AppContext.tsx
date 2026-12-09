@@ -11,10 +11,10 @@ import {
   PaperType,
   AssessmentRecord,
   Organization,
-  OrganizationCode,
   CurriculumModule,
   CurriculumSession,
   SchoolDocument,
+  BundleAuditRecord,
   CURRICULUM_MODULES,
   ALL_25_SESSIONS,
   formatRowsForExcelExport,
@@ -37,8 +37,9 @@ interface AppContextType {
   backendSyncError: string | null;
   addUser: (userData: Omit<UserProfile, 'id' | 'createdAt'>) => UserProfile;
   updateUser: (id: string, updates: Partial<UserProfile>) => void;
-  deleteUser: (id: string) => void;
+  deleteUser: (id: string) => Promise<{ ok: boolean; error?: string }>;
   assignTrainerToSchool: (schoolId: string, trainerId: string) => void;
+  deleteSchool: (schoolId: string) => Promise<{ ok: boolean; error?: string }>;
   financialYear: string;
   setFinancialYear: (fy: string) => void;
   availableFinancialYears: string[];
@@ -66,7 +67,7 @@ interface AppContextType {
     responses: { questionId: string; questionNumber: number; selectedOptionCode?: string }[]
   ) => void;
   sessionLogs: SessionLog[];
-  saveSessionLog: (logData: Omit<SessionLog, 'id' | 'createdAt'>) => void;
+  saveSessionLog: (logData: Omit<SessionLog, 'id' | 'createdAt'>) => Promise<{ ok: boolean; error?: string }>;
   dashboardStats: DashboardStats;
   exportToExcel: (schoolId?: string) => void;
   questions: Question[];
@@ -75,6 +76,8 @@ interface AppContextType {
   schoolDocuments: SchoolDocument[];
   syncSchoolDocument: (doc: SchoolDocument) => void;
   removeSchoolDocumentLocal: (schoolId: string, docType: string) => void;
+  bundleAudits: BundleAuditRecord[];
+  saveBundleAudit: (auditData: Omit<BundleAuditRecord, 'id'>) => void;
 }
 
 // Ensure singleton Context across Vite HMR updates to prevent "useApp must be used within an AppProvider"
@@ -103,7 +106,7 @@ const purgeObsoleteStorage = () => {
         }
       }
     }
-  } catch (e) {
+  } catch {
     // ignore
   }
 };
@@ -117,7 +120,7 @@ const readCachedSessionArray = <T,>(key: string): T[] => {
   try {
     const parsed = JSON.parse(saved);
     return Array.isArray(parsed) ? parsed : [];
-  } catch (e) {
+  } catch {
     return [];
   }
 };
@@ -132,6 +135,7 @@ const SESSION_DATA_KEYS = [
   'saiyam_organizations_v10',
   'saiyam_users_v10',
   'saiyam_selected_school_v10',
+  'saiyam_bundle_audits_v10',
 ];
 
 const purgeSessionStorageKeys = () => {
@@ -147,7 +151,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      } catch (e) { }
+      } catch { }
     }
     return [];
   });
@@ -164,7 +168,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const parsed = JSON.parse(saved);
           if (parsed?.id) return parsed;
-        } catch (e) { }
+        } catch { }
       }
     }
     return {
@@ -181,6 +185,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isSyncing, setIsSyncing] = useState(false);
   const [backendSyncError, setBackendSyncError] = useState<string | null>(null);
 
+  const currentDefaultFY = getCurrentFinancialYear();
+  const [financialYear, setFinancialYear] = useState<string>(currentDefaultFY);
+
+  const [language, setLanguage] = useState<'mr' | 'en'>(() => {
+    return (localStorage.getItem('saiyam_lang_v10') as 'mr' | 'en') || 'en';
+  });
+
+  useEffect(() => {
+    localStorage.setItem('saiyam_lang_v10', language);
+  }, [language]);
+  const [organizations, setOrganizations] = useState<Organization[]>(() => {
+    const saved = localStorage.getItem('saiyam_organizations_v10');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch { }
+    }
+    return [];
+  });
+  const [selectedOrgFilter, setSelectedOrgFilter] = useState<string>('ALL');
+
+  const [schools, setSchools] = useState<School[]>(() => {
+    const saved = localStorage.getItem('saiyam_schools_v10');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [selectedSchool, setSelectedSchool] = useState<School | null>(() => {
+    if (localStorage.getItem('saiyam_logged_in_v10') !== 'true') return null;
+    const saved = localStorage.getItem('saiyam_selected_school_v10');
+    if (!saved) return null;
+    try {
+      return JSON.parse(saved);
+    } catch {
+      return null;
+    }
+  });
+
+  // Auto-select first school if none is active but schools exist
+  useEffect(() => {
+    if (!selectedSchool && schools.length > 0) {
+      queueMicrotask(() => setSelectedSchool(schools[0]));
+    }
+  }, [schools, selectedSchool]);
+
+  const [students, setStudents] = useState<Student[]>(() => {
+    const saved = localStorage.getItem('saiyam_students_v10');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [assessmentPairs, setAssessmentPairs] = useState<StudentAssessmentPair[]>(() => {
+    const saved = localStorage.getItem('saiyam_assessment_pairs_v10');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [sessionLogs, setSessionLogs] = useState<SessionLog[]>(() => {
+    const saved = localStorage.getItem('saiyam_session_logs_v10');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [questions, setQuestions] = useState<Question[]>(INITIAL_QUESTIONS);
+  const [curriculumModules, setCurriculumModules] = useState<CurriculumModule[]>(CURRICULUM_MODULES);
+  const [curriculumSessions, setCurriculumSessions] = useState<CurriculumSession[]>(ALL_25_SESSIONS);
+  const [schoolDocuments, setSchoolDocuments] = useState<SchoolDocument[]>([]);
+  const [bundleAudits, setBundleAudits] = useState<BundleAuditRecord[]>(() =>
+    readCachedSessionArray<BundleAuditRecord>('saiyam_bundle_audits_v10')
+  );
+
   const clearLocalSessionState = useCallback(() => {
     setIsLoggedIn(false);
     setIsSyncing(false);
@@ -193,6 +264,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAssessmentPairs([]);
     setSessionLogs([]);
     setSchoolDocuments([]);
+    setBundleAudits([]);
     setSelectedSchool(null);
     setCurrentUser({
       id: '',
@@ -220,75 +292,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const currentDefaultFY = getCurrentFinancialYear();
-  const [financialYear, setFinancialYear] = useState<string>(() => {
-    return localStorage.getItem('saiyam_fy_selected_v1') || currentDefaultFY;
-  });
-
   useEffect(() => {
-    localStorage.setItem('saiyam_fy_selected_v1', financialYear);
-  }, [financialYear]);
-
-  const [language, setLanguage] = useState<'mr' | 'en'>(() => {
-    return (localStorage.getItem('saiyam_lang_v10') as 'mr' | 'en') || 'en';
-  });
-
-  useEffect(() => {
-    localStorage.setItem('saiyam_lang_v10', language);
-  }, [language]);
-  const [organizations, setOrganizations] = useState<Organization[]>(() => {
-    const saved = localStorage.getItem('saiyam_organizations_v10');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) { }
-    }
-    return [];
-  });
-  const [selectedOrgFilter, setSelectedOrgFilter] = useState<string>('ALL');
-
-  const [schools, setSchools] = useState<School[]>(() => {
-    const saved = localStorage.getItem('saiyam_schools_v10');
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  const [selectedSchool, setSelectedSchool] = useState<School | null>(() => {
-    if (localStorage.getItem('saiyam_logged_in_v10') !== 'true') return null;
-    const saved = localStorage.getItem('saiyam_selected_school_v10');
-    if (!saved) return null;
-    try {
-      return JSON.parse(saved);
-    } catch (e) {
-      return null;
-    }
-  });
-
-  // Auto-select first school if none is active but schools exist
-  useEffect(() => {
-    if (!selectedSchool && schools.length > 0) {
-      setSelectedSchool(schools[0]);
-    }
-  }, [schools, selectedSchool]);
-
-  const [students, setStudents] = useState<Student[]>(() => {
-    const saved = localStorage.getItem('saiyam_students_v10');
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  const [assessmentPairs, setAssessmentPairs] = useState<StudentAssessmentPair[]>(() => {
-    const saved = localStorage.getItem('saiyam_assessment_pairs_v10');
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  const [sessionLogs, setSessionLogs] = useState<SessionLog[]>(() => {
-    const saved = localStorage.getItem('saiyam_session_logs_v10');
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  const [questions, setQuestions] = useState<Question[]>(INITIAL_QUESTIONS);
-  const [curriculumModules, setCurriculumModules] = useState<CurriculumModule[]>(CURRICULUM_MODULES);
-  const [curriculumSessions, setCurriculumSessions] = useState<CurriculumSession[]>(ALL_25_SESSIONS);
-  const [schoolDocuments, setSchoolDocuments] = useState<SchoolDocument[]>([]);
+    if (!isLoggedIn) return;
+    localStorage.setItem('saiyam_bundle_audits_v10', JSON.stringify(bundleAudits));
+  }, [bundleAudits, isLoggedIn]);
 
   const syncSchoolDocument = useCallback((doc: SchoolDocument) => {
     setSchoolDocuments((prev) => [
@@ -351,6 +358,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         backendQuestions,
         backendAssessments,
         backendSchoolDocs,
+        backendBundleAudits,
       ] = await Promise.all([
         apiService.getOrganizations(),
         apiService.getSchools(),
@@ -362,6 +370,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         apiService.getQuestions(),
         apiService.getAllAssessmentsWithResponses(),
         apiService.getAllSchoolDocumentsSummary(),
+        apiService.getBundleAudits(),
       ]);
 
       if (isSigningOutRef.current) return;
@@ -609,6 +618,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (backendSchoolDocs !== null) {
         setSchoolDocuments(backendSchoolDocs);
       }
+      if (backendBundleAudits && backendBundleAudits.length > 0) {
+        setBundleAudits(backendBundleAudits);
+      }
     } catch (err: any) {
       console.warn('Hydration from Supabase error:', err);
       setBackendSyncError(err?.message || 'Unable to sync live data from Supabase.');
@@ -619,7 +631,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Hydrate once on initial app mount (login() explicitly triggers hydration on sign-in)
   useEffect(() => {
-    hydrateFromBackend();
+    void Promise.resolve().then(() => hydrateFromBackend());
   }, [hydrateFromBackend]);
 
   // Login handler: sets user and immediately awaits full backend hydration
@@ -732,12 +744,81 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const deleteUser = (id: string) => {
-    if (currentUser.role !== 'TRUST_ADMIN') return;
-    setUsers((prev) => prev.filter((u) => u.id !== id));
-    if (currentUser.id === id) {
-      logout();
+  const removeSchoolsFromLocalState = (removedSchoolIds: Set<string>) => {
+    if (removedSchoolIds.size === 0) return;
+    const removedStudentIds = new Set(
+      students.filter((st) => removedSchoolIds.has(st.schoolId)).map((st) => st.id)
+    );
+
+    const remainingSchools = schools.filter((s) => !removedSchoolIds.has(s.id));
+    setSchools(remainingSchools);
+    setStudents((prev) => prev.filter((st) => !removedSchoolIds.has(st.schoolId)));
+    setAssessmentPairs((prev) =>
+      prev.filter(
+        (p) =>
+          !removedStudentIds.has(p.studentId) &&
+          !(p.schoolId && removedSchoolIds.has(p.schoolId))
+      )
+    );
+    setSessionLogs((prev) => prev.filter((l) => !removedSchoolIds.has(l.schoolId)));
+    setSchoolDocuments((prev) => prev.filter((d) => !removedSchoolIds.has(d.schoolId)));
+    setBundleAudits((prev) => prev.filter((a) => !removedSchoolIds.has(a.schoolId)));
+    setSelectedSchool((prev) =>
+      prev && removedSchoolIds.has(prev.id) ? remainingSchools[0] || null : prev
+    );
+  };
+
+  const deleteUser = async (id: string): Promise<{ ok: boolean; error?: string }> => {
+    if (currentUser.role !== 'TRUST_ADMIN') {
+      return { ok: false, error: 'Only Trust Admin can delete trainers.' };
     }
+    const targetUser = users.find((u) => u.id === id);
+    if (targetUser?.role === 'TRUST_ADMIN' || currentUser.id === id) {
+      return { ok: false, error: 'Cannot delete a Trust Admin or signed-in account.' };
+    }
+
+    if (apiService.isConnected()) {
+      const res = await apiService.deleteTrainerAndAllData(id, targetUser?.authUserId);
+      if (!res.ok) {
+        return { ok: false, error: res.error || 'Failed to delete trainer in Supabase.' };
+      }
+    }
+
+    const targetIds = new Set(
+      [id, targetUser?.authUserId].filter((v): v is string => Boolean(v))
+    );
+    const removedSchoolIds = new Set(
+      schools
+        .filter(
+          (s) =>
+            (s.assignedTrainerId && targetIds.has(s.assignedTrainerId)) ||
+            (!s.assignedTrainerId &&
+              targetUser?.fullName &&
+              s.assignedTrainerName?.trim().toLowerCase() ===
+              targetUser.fullName.trim().toLowerCase())
+        )
+        .map((s) => s.id)
+    );
+
+    removeSchoolsFromLocalState(removedSchoolIds);
+    setUsers((prev) =>
+      prev.filter((u) => u.id !== id && (!targetUser?.authUserId || u.authUserId !== targetUser.authUserId))
+    );
+    return { ok: true };
+  };
+
+  const deleteSchool = async (schoolId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (currentUser.role !== 'TRUST_ADMIN') {
+      return { ok: false, error: 'Only Trust Admin can delete schools.' };
+    }
+    if (apiService.isConnected() && !schoolId.startsWith('sch-')) {
+      const ok = await apiService.deleteSchool(schoolId);
+      if (!ok) {
+        return { ok: false, error: 'Failed to delete school in Supabase.' };
+      }
+    }
+    removeSchoolsFromLocalState(new Set([schoolId]));
+    return { ok: true };
   };
 
   const assignTrainerToSchool = (schoolId: string, trainerId: string) => {
@@ -1114,42 +1195,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const saveSessionLog = (logData: Omit<SessionLog, 'id' | 'createdAt'>) => {
-    if (currentUser.role !== 'FIELD_TRAINER' && currentUser.role !== 'HEAD_TRAINER') return;
+  const saveSessionLog = async (
+    logData: Omit<SessionLog, 'id' | 'createdAt'>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (currentUser.role !== 'FIELD_TRAINER' && currentUser.role !== 'HEAD_TRAINER') {
+      return { ok: false, error: 'Unauthorized role' };
+    }
     const targetFY = logData.financialYear || activeWriteFY;
-    const existingIndex = sessionLogs.findIndex(
-      (l) => l.schoolId === logData.schoolId && l.sessionNumber === logData.sessionNumber && (l.financialYear || activeWriteFY) === targetFY
-    );
+    const targetStd = (logData.standard || '8').toString().trim();
+    const targetDiv = (logData.division || 'A').toString().trim().toUpperCase();
+    const isSameClassSession = (l: SessionLog) =>
+      l.schoolId === logData.schoolId &&
+      l.sessionNumber === logData.sessionNumber &&
+      (l.financialYear || activeWriteFY) === targetFY &&
+      (l.standard || '8').toString().trim() === targetStd &&
+      (l.division || 'A').toString().trim().toUpperCase() === targetDiv;
+
+    const existingIndex = sessionLogs.findIndex(isSameClassSession);
 
     const newLog: SessionLog = {
       ...logData,
+      standard: targetStd,
+      division: targetDiv,
       financialYear: targetFY,
       id: existingIndex >= 0 ? sessionLogs[existingIndex].id : `log-${Date.now()}`,
       createdAt: existingIndex >= 0 ? sessionLogs[existingIndex].createdAt : new Date().toISOString().split('T')[0],
     };
 
-    setSessionLogs((prev) => {
-      const filtered = prev.filter(
-        (l) => !(l.schoolId === logData.schoolId && l.sessionNumber === logData.sessionNumber && (l.financialYear || activeWriteFY) === targetFY)
-      );
-      return [newLog, ...filtered];
-    });
+    setSessionLogs((prev) => [newLog, ...prev.filter((l) => !isSameClassSession(l))]);
 
     // 2. Increment completedSessionsCount dynamically for this school
     setSchools((prev) =>
       prev.map((s) => {
         if (s.id === logData.schoolId) {
-          const updatedLogs = [
-            newLog,
-            ...sessionLogs.filter(
-              (l) =>
-                !(
-                  l.schoolId === logData.schoolId &&
-                  l.sessionNumber === logData.sessionNumber &&
-                  (l.financialYear || activeWriteFY) === targetFY
-                )
-            ),
-          ];
+          const updatedLogs = [newLog, ...sessionLogs.filter((l) => !isSameClassSession(l))];
           const schoolLogs = updatedLogs.filter((l) => l.schoolId === s.id);
           const distinctCount = new Set(schoolLogs.map((l) => l.sessionNumber)).size;
           return {
@@ -1163,17 +1242,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setSelectedSchool((prev) => {
       if (prev && prev.id === logData.schoolId) {
-        const updatedLogs = [
-          newLog,
-          ...sessionLogs.filter(
-            (l) =>
-              !(
-                l.schoolId === logData.schoolId &&
-                l.sessionNumber === logData.sessionNumber &&
-                (l.financialYear || activeWriteFY) === targetFY
-              )
-          ),
-        ];
+        const updatedLogs = [newLog, ...sessionLogs.filter((l) => !isSameClassSession(l))];
         const schoolLogs = updatedLogs.filter((l) => l.schoolId === prev.id);
         const distinctCount = new Set(schoolLogs.map((l) => l.sessionNumber)).size;
         return {
@@ -1185,22 +1254,91 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     if (apiService.isConnected()) {
-      apiService.createSessionLog({ ...logData, financialYear: targetFY })
+      try {
+        const saved = await apiService.createSessionLog({
+          ...logData,
+          standard: targetStd,
+          division: targetDiv,
+          financialYear: targetFY,
+        });
+        if (saved) {
+          setSessionLogs((prev) =>
+            prev.map((l) =>
+              l.schoolId === saved.schoolId &&
+              l.sessionNumber === saved.sessionNumber &&
+              (l.financialYear || activeWriteFY) === (saved.financialYear || targetFY) &&
+              (l.standard || '8').toString().trim() === (saved.standard || targetStd).toString().trim() &&
+              (l.division || 'A').toString().trim().toUpperCase() ===
+                (saved.division || targetDiv).toString().trim().toUpperCase()
+                ? saved
+                : l
+            )
+          );
+          return { ok: true };
+        }
+        return { ok: false, error: 'Database did not return saved session record.' };
+      } catch (err: any) {
+        const errMsg = err?.message || 'Failed to sync session log to Supabase';
+        console.warn('Failed to sync session log to Supabase:', err);
+        return { ok: false, error: errMsg };
+      }
+    }
+
+    return { ok: true };
+  };
+
+  const saveBundleAudit = (auditData: Omit<BundleAuditRecord, 'id'>) => {
+    if (currentUser.role !== 'TRUST_ADMIN') return;
+    const fy = auditData.financialYear || activeWriteFY;
+    const std = auditData.standard || 'ALL';
+    const div = auditData.division || 'ALL';
+    const nextRecord: BundleAuditRecord = {
+      ...auditData,
+      id: `audit-${auditData.schoolId}-${fy}-${std}-${div}`,
+      financialYear: fy,
+      standard: std,
+      division: div,
+      checkedById: currentUser.id,
+      checkedByName: currentUser.fullName || currentUser.email,
+      checkedAt: new Date().toISOString(),
+    };
+
+    setBundleAudits((prev) => [
+      ...prev.filter(
+        (a) =>
+          !(
+            a.schoolId === nextRecord.schoolId &&
+            (a.financialYear || activeWriteFY) === fy &&
+            a.standard === std &&
+            a.division === div
+          )
+      ),
+      nextRecord,
+    ]);
+
+    if (apiService.isConnected()) {
+      apiService
+        .upsertBundleAudit({
+          ...nextRecord,
+        })
         .then((saved) => {
           if (saved) {
-            setSessionLogs((prev) =>
-              prev.map((l) =>
-                l.schoolId === saved.schoolId &&
-                  l.sessionNumber === saved.sessionNumber &&
-                  (l.financialYear || activeWriteFY) === (saved.financialYear || targetFY)
-                  ? saved
-                  : l
-              )
-            );
+            setBundleAudits((prev) => [
+              ...prev.filter(
+                (a) =>
+                  !(
+                    a.schoolId === saved.schoolId &&
+                    (a.financialYear || fy) === (saved.financialYear || fy) &&
+                    a.standard === saved.standard &&
+                    a.division === saved.division
+                  )
+              ),
+              saved,
+            ]);
           }
         })
-        .catch((err) => {
-          console.warn('Failed to sync session log to Supabase:', err);
+        .catch(() => {
+          // fallback already saved in localStorage
         });
     }
   };
@@ -1217,9 +1355,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const worksheet = XLSX.utils.json_to_sheet(rows);
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Saiyam Impact Report');
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'SAIYAM Impact Report');
 
-    const fileName = `TRST_Saiyam_Impact_Report_${new Date().toISOString().split('T')[0]}.xlsx`;
+    const fileName = `TRUST_SAIYAM_Impact_Report_${new Date().toISOString().split('T')[0]}.xlsx`;
     XLSX.writeFile(workbook, fileName);
   };
 
@@ -1257,6 +1395,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateUser,
         deleteUser,
         assignTrainerToSchool,
+        deleteSchool,
         financialYear,
         setFinancialYear,
         availableFinancialYears,
@@ -1288,6 +1427,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         schoolDocuments,
         syncSchoolDocument,
         removeSchoolDocumentLocal,
+        bundleAudits,
+        saveBundleAudit,
       }}
     >
       {children}
@@ -1295,13 +1436,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 };
 
+// oxlint-disable-next-line react-refresh/only-export-components
 export const useApp = (): AppContextType => {
   const context = useContext(AppContext);
   if (!context) {
-    const fallback = (globalThis as any).__SAIYAM_LAST_APP_CONTEXT_VALUE__;
-    if (fallback) return fallback as AppContextType;
     throw new Error('useApp must be used within an AppProvider');
   }
-  (globalThis as any).__SAIYAM_LAST_APP_CONTEXT_VALUE__ = context;
   return context;
 };

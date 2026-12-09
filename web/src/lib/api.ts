@@ -12,6 +12,7 @@ import {
   CurriculumModule,
   CurriculumSession,
   SchoolDocument,
+  BundleAuditRecord,
 } from '@saiyam/shared';
 
 /**
@@ -19,6 +20,8 @@ import {
  * Automatically uses Supabase PostgreSQL when credentials (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY)
  * are configured. Gracefully handles errors and offline fallbacks.
  */
+
+let bundleAuditsTableMissing = false;
 
 export const apiService = {
   // Paginated fetch helper to avoid Supabase's default 1000-row ceiling
@@ -115,7 +118,7 @@ export const apiService = {
         isActive: true,
         createdAt: session.user.created_at,
       };
-    } catch (e) {
+    } catch {
       return null;
     }
   },
@@ -373,6 +376,67 @@ export const apiService = {
     } catch (err) {
       console.warn('Supabase update profile error:', err);
       return false;
+    }
+  },
+
+  async deleteTrainerAndAllData(
+    trainerId: string,
+    authUserId?: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!supabase) return { ok: true };
+    try {
+      const candidateIds = Array.from(
+        new Set([trainerId, authUserId].filter((v): v is string => Boolean(v && isValidUuid(v))))
+      );
+      if (candidateIds.length === 0) return { ok: true };
+
+      // 1. Prefer atomic SECURITY DEFINER RPC (cleans schools -> cascades, profiles, and auth.users)
+      const { error: rpcError } = await supabase.rpc('admin_delete_trainer_and_data', {
+        p_trainer_id: candidateIds[0],
+      });
+      if (!rpcError) {
+        return { ok: true };
+      }
+
+      // 2. Fallback when RPC migration has not been applied yet:
+      //    Delete assigned schools (cascades students, assessments, session_logs, media, documents, bundle_audits)
+      const idFilter = candidateIds.map((id) => `assigned_trainer_id.eq.${id}`).join(',');
+      const orphanFilter = candidateIds
+        .map((id) => `and(assigned_trainer_id.is.null,created_by.eq.${id})`)
+        .join(',');
+
+      const { error: schoolsErr } = await supabase
+        .from('schools')
+        .delete()
+        .or(`${idFilter},${orphanFilter}`);
+      if (schoolsErr) throw schoolsErr;
+
+      // Clear residual audit/creator references so profile delete cannot fail on FK constraints
+      await Promise.all([
+        supabase.from('schools').update({ created_by: null }).in('created_by', candidateIds),
+        supabase.from('students').update({ created_by: null }).in('created_by', candidateIds),
+        supabase.from('assessments').update({ recorded_by: null }).in('recorded_by', candidateIds),
+        supabase.from('session_logs').update({ conducted_by: null }).in('conducted_by', candidateIds),
+        supabase.from('school_documents').update({ uploaded_by: null }).in('uploaded_by', candidateIds),
+        supabase
+          .from('organizations')
+          .update({ coordinator_user_id: null })
+          .in('coordinator_user_id', candidateIds),
+      ]);
+
+      const profileFilter = candidateIds
+        .flatMap((id) => [`id.eq.${id}`, `auth_user_id.eq.${id}`])
+        .join(',');
+      const { error: profileErr } = await supabase.from('profiles').delete().or(profileFilter);
+      if (profileErr) throw profileErr;
+
+      return { ok: true };
+    } catch (err: any) {
+      console.warn('Supabase deleteTrainerAndAllData error:', err);
+      return {
+        ok: false,
+        error: err?.message || 'Failed to delete trainer and associated data from Supabase.',
+      };
     }
   },
 
@@ -826,6 +890,8 @@ export const apiService = {
         id: row.id,
         schoolId: row.school_id,
         financialYear: row.financial_year || '2025-26',
+        standard: (row.standard || '8').toString().trim(),
+        division: (row.division || 'A').toString().trim().toUpperCase(),
         sessionNumber: row.session_number,
         conductedDate: row.conducted_date || new Date().toISOString().split('T')[0],
         durationMinutes: row.duration_minutes || 45,
@@ -860,14 +926,19 @@ export const apiService = {
       const isValidUuid = (val?: string) =>
         Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
-      // Use upsert on unique constraint (school_id, financial_year, session_number)
-      // to seamlessly support both insert and update without 409 unique constraint errors
+      const cleanStandard = (log.standard || '8').toString().trim();
+      const cleanDivision = (log.division || 'A').toString().trim().toUpperCase();
+
+      // Use upsert on unique constraint (school_id, financial_year, standard, division, session_number)
+      // to seamlessly support both insert and update per class/division without 409 unique constraint errors
       const { data, error } = await supabase
         .from('session_logs')
         .upsert(
           {
             school_id: log.schoolId,
             financial_year: log.financialYear || getCurrentFinancialYear(),
+            standard: cleanStandard,
+            division: cleanDivision,
             session_number: log.sessionNumber,
             conducted_date: log.conductedDate,
             duration_minutes: log.durationMinutes,
@@ -878,39 +949,62 @@ export const apiService = {
             special_notes: log.specialNotes,
             conducted_by: isValidUuid(log.conductedBy) ? log.conductedBy : null,
           },
-          { onConflict: 'school_id,financial_year,session_number' }
+          { onConflict: 'school_id,financial_year,standard,division,session_number' }
         )
         .select()
         .single();
 
-      if (error) throw error;
+      if (error) {
+        const msg = error.message || '';
+        if (
+          error.code === '42P10' ||
+          error.code === 'PGRST204' ||
+          msg.includes('ON CONFLICT') ||
+          msg.includes('standard') ||
+          msg.includes('division')
+        ) {
+          throw new Error(
+            `Database migration required: please run supabase/migrations/20261208_classwise_session_logs.sql in Supabase SQL Editor (${msg})`
+          );
+        }
+        throw new Error(msg || 'Failed to save session log');
+      }
 
       // Sync photos to session_media table if provided
       let savedMedia = log.media || [];
       if (log.media && log.media.length > 0) {
-        try {
-          await supabase.from('session_media').delete().eq('session_log_id', data.id);
-          const mediaRows = log.media.map((m, idx) => ({
-            session_log_id: data.id,
-            media_type: m.mediaType || 'PHOTO',
-            file_url: m.fileUrl,
-            file_name: m.fileName || `session_${log.sessionNumber}_photo_${idx + 1}.jpg`,
-            uploaded_at: m.uploadedAt || new Date().toISOString(),
+        const { error: deleteMediaError } = await supabase
+          .from('session_media')
+          .delete()
+          .eq('session_log_id', data.id);
+        if (deleteMediaError) {
+          console.warn('Failed to clear old session media proofs:', deleteMediaError);
+        }
+
+        const mediaRows = log.media.map((m, idx) => ({
+          session_log_id: data.id,
+          media_type: m.mediaType || 'PHOTO',
+          file_url: m.fileUrl,
+          file_name: m.fileName || `session_${log.sessionNumber}_photo_${idx + 1}.jpg`,
+          uploaded_at: m.uploadedAt || new Date().toISOString(),
+        }));
+        const { data: insertedMedia, error: insertMediaError } = await supabase
+          .from('session_media')
+          .insert(mediaRows)
+          .select();
+        if (insertMediaError) {
+          throw new Error(`Session saved, but failed to save photos: ${insertMediaError.message}`);
+        }
+        if (insertedMedia) {
+          savedMedia = insertedMedia.map((m: any) => ({
+            id: m.id,
+            sessionLogId: m.session_log_id,
+            mediaType: m.media_type,
+            fileUrl: m.file_url,
+            fileName: m.file_name,
+            fileSizeBytes: m.file_size_bytes,
+            uploadedAt: m.uploaded_at,
           }));
-          const { data: insertedMedia } = await supabase.from('session_media').insert(mediaRows).select();
-          if (insertedMedia) {
-            savedMedia = insertedMedia.map((m: any) => ({
-              id: m.id,
-              sessionLogId: m.session_log_id,
-              mediaType: m.media_type,
-              fileUrl: m.file_url,
-              fileName: m.file_name,
-              fileSizeBytes: m.file_size_bytes,
-              uploadedAt: m.uploaded_at,
-            }));
-          }
-        } catch (mediaErr) {
-          console.warn('Failed to sync session media proofs:', mediaErr);
         }
       }
 
@@ -918,6 +1012,8 @@ export const apiService = {
         id: data.id,
         schoolId: data.school_id,
         financialYear: data.financial_year || getCurrentFinancialYear(),
+        standard: (data.standard || cleanStandard).toString().trim(),
+        division: (data.division || cleanDivision).toString().trim().toUpperCase(),
         sessionNumber: data.session_number,
         conductedDate: data.conducted_date,
         durationMinutes: data.duration_minutes,
@@ -930,9 +1026,9 @@ export const apiService = {
         media: savedMedia,
         createdAt: data.created_at,
       };
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Supabase create/upsert session log error:', err);
-      return null;
+      throw err instanceof Error ? err : new Error(err?.message || 'Failed to save session log');
     }
   },
 
@@ -1060,34 +1156,8 @@ export const apiService = {
       );
       if (!assessmentRows || assessmentRows.length === 0) return [];
 
-      const assessmentIds = assessmentRows.map((a) => a.id);
-
-      // Fetch all responses in chunks + pages to avoid URL length & 1000-row caps
-      const responseRows: any[] = [];
-      for (let i = 0; i < assessmentIds.length; i += 200) {
-        const idBatch = assessmentIds.slice(i, i + 200);
-        const batchResponses = await this.fetchAllPaginated((from, to) =>
-          client
-            .from('assessment_responses')
-            .select('*')
-            .in('assessment_id', idBatch)
-            .range(from, to)
-        );
-        responseRows.push(...batchResponses);
-      }
-
-      const responseMap = new Map<string, any[]>();
-      (responseRows || []).forEach((r) => {
-        const list = responseMap.get(r.assessment_id) || [];
-        list.push({
-          questionId: r.question_id,
-          selectedOptionCode: r.selected_option || undefined,
-          isCorrect: r.is_correct ?? undefined,
-          pointsAwarded: r.points_awarded ? Number(r.points_awarded) : undefined,
-        });
-        responseMap.set(r.assessment_id, list);
-      });
-
+      // Individual item responses are lazy-loaded on demand via getStudentAssessmentResponses()
+      // inside AssessmentDataEntry and BundleAuditDesk so initial startup stays fast.
       return assessmentRows.map((row) => ({
         id: row.id,
         studentId: row.student_id,
@@ -1099,7 +1169,7 @@ export const apiService = {
         scorePercentage: Number(row.score_percentage),
         completedAt: row.completed_at || row.created_at,
         recordedBy: row.recorded_by || undefined,
-        responses: responseMap.get(row.id) || [],
+        responses: [],
       }));
     } catch (err) {
       console.warn('Supabase fetch assessments error:', err);
@@ -1336,6 +1406,102 @@ export const apiService = {
     } catch (err) {
       console.warn('Supabase deleteSchoolDocument exception:', err);
       return false;
+    }
+  },
+
+  // ============================================================================
+  // ADMIN BUNDLE AUDITS (गठ्ठा पडताळणी व पेमेंट मंजुरी)
+  // ============================================================================
+  async getBundleAudits(): Promise<BundleAuditRecord[] | null> {
+    if (!supabase || bundleAuditsTableMissing) return [];
+    try {
+      const { data, error } = await supabase
+        .from('bundle_audits')
+        .select('*')
+        .order('updated_at', { ascending: false });
+
+      if (error) {
+        // Gracefully ignore missing table until optional SQL migration is run
+        if (
+          error.code === '42P01' ||
+          error.code === 'PGRST205' ||
+          error.message?.includes('does not exist') ||
+          error.message?.includes('schema cache')
+        ) {
+          bundleAuditsTableMissing = true;
+          return [];
+        }
+        throw error;
+      }
+
+      return (data || []).map((row: any) => ({
+        id: row.id,
+        schoolId: row.school_id,
+        financialYear: row.financial_year || getCurrentFinancialYear(),
+        standard: row.standard || 'ALL',
+        division: row.division || 'ALL',
+        parentMeetingDone: Boolean(row.parent_meeting_done),
+        spotCheckedStudentIds: Array.isArray(row.spot_checked_student_ids)
+          ? row.spot_checked_student_ids
+          : [],
+        status: row.status || 'PENDING',
+        remarks: row.remarks || '',
+        checkedById: row.checked_by || undefined,
+        checkedByName: row.checked_by_name || undefined,
+        checkedAt: row.checked_at || undefined,
+      }));
+    } catch (err) {
+      console.warn('Supabase fetch bundle audits note:', err);
+      return [];
+    }
+  },
+
+  async upsertBundleAudit(audit: Omit<BundleAuditRecord, 'id'>): Promise<BundleAuditRecord | null> {
+    if (!supabase) return null;
+    try {
+      const fy = audit.financialYear || getCurrentFinancialYear();
+      const { data, error } = await supabase
+        .from('bundle_audits')
+        .upsert(
+          {
+            school_id: audit.schoolId,
+            financial_year: fy,
+            standard: audit.standard || 'ALL',
+            division: audit.division || 'ALL',
+            parent_meeting_done: audit.parentMeetingDone,
+            spot_checked_student_ids: audit.spotCheckedStudentIds || [],
+            status: audit.status,
+            remarks: audit.remarks || '',
+            checked_by: isValidUuid(audit.checkedById) ? audit.checkedById : null,
+            checked_by_name: audit.checkedByName || null,
+            checked_at: audit.checkedAt || new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'school_id,financial_year,standard,division' }
+        )
+        .select()
+        .single();
+
+      if (error) throw error;
+      return {
+        id: data.id,
+        schoolId: data.school_id,
+        financialYear: data.financial_year,
+        standard: data.standard,
+        division: data.division,
+        parentMeetingDone: Boolean(data.parent_meeting_done),
+        spotCheckedStudentIds: Array.isArray(data.spot_checked_student_ids)
+          ? data.spot_checked_student_ids
+          : [],
+        status: data.status,
+        remarks: data.remarks || '',
+        checkedById: data.checked_by || undefined,
+        checkedByName: data.checked_by_name || undefined,
+        checkedAt: data.checked_at || undefined,
+      };
+    } catch (err) {
+      console.warn('Supabase upsert bundle audit note:', err);
+      return null;
     }
   },
 };

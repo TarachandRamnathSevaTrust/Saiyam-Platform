@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { matchesFinancialYear } from '../../lib/formatters';
 import { School, PaperType } from '@saiyam/shared';
-import { Search, X } from 'lucide-react';
+import { Search, X, Stamp, Eye, FileText, ChevronDown, Check } from 'lucide-react';
+import { BundleAuditDesk } from './BundleAuditDesk';
+import { SchoolDocsModal } from './SchoolDocsModal';
 
 interface Props {
   onNavigateToTab?: (tab: string) => void;
@@ -14,16 +17,35 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
     assessmentPairs,
     sessionLogs,
     users,
+    bundleAudits,
+    schoolDocuments,
+    financialYear,
     language,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'SCHOOLS' | 'TRAINERS' | 'STUDENTS'>('SCHOOLS');
+  const [activeTab, setActiveTab] = useState<'SCHOOLS' | 'TRAINERS' | 'STUDENTS' | 'AUDIT'>('SCHOOLS');
+  const [auditTargetSchoolId, setAuditTargetSchoolId] = useState<string | undefined>(undefined);
+  const [auditTargetStudentId, setAuditTargetStudentId] = useState<string | undefined>(undefined);
+  const [docsModalSchool, setDocsModalSchool] = useState<School | null>(null);
 
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
   const [filterSchoolId, setFilterSchoolId] = useState('ALL');
-  const [filterOrg, setFilterOrg] = useState('ALL');
-  const [filterGender, setFilterGender] = useState('ALL');
+  const [filterOrg] = useState('ALL');
+  const [filterClassDivision, setFilterClassDivision] = useState('ALL');
+  const [openStudentDropdown, setOpenStudentDropdown] = useState<'SCHOOL' | 'CLASS' | null>(null);
+
+  useEffect(() => {
+    if (!openStudentDropdown) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-supervision-dropdown]')) {
+        setOpenStudentDropdown(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [openStudentDropdown]);
 
   const fieldTrainers = users.filter((u) => u.role === 'FIELD_TRAINER');
 
@@ -38,22 +60,71 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
     return language === 'mr' ? 'नेमलेले नाही' : 'Unassigned';
   };
 
-  // Helper: Assessment score for a student & paper
-  const getPaperScore = (studentId: string, paper: PaperType) => {
+  // Helper: Render Pre, Post & Delta % for a student & paper (accurate for all 3 papers including ERT Likert scale)
+  const renderPaperCell = (studentId: string, paper: PaperType) => {
     const pair = assessmentPairs.find(
       (p) => p.studentId === studentId && p.paperType === paper
     );
-    if (!pair?.preTest) return '-';
-    const score = pair.preTest.correctCount ?? pair.preTest.answeredCount ?? 0;
-    const total = pair.preTest.totalQuestions || 30;
-    return `${score}/${total}`;
+    const prePct = pair?.preTest ? Number(pair.preTest.scorePercentage.toFixed(1)) : null;
+    const postPct = pair?.postTest ? Number(pair.postTest.scorePercentage.toFixed(1)) : null;
+
+    if (prePct === null && postPct === null) {
+      return <span className="text-slate-400 font-normal">-</span>;
+    }
+
+    const delta =
+      prePct !== null && postPct !== null ? Number((postPct - prePct).toFixed(1)) : null;
+
+    return (
+      <div className="inline-flex flex-col items-center gap-0.5 leading-tight">
+        <div className="text-xs font-mono font-bold text-slate-800 whitespace-nowrap">
+          <span>{prePct !== null ? `${prePct}%` : '-'}</span>
+          <span className="text-slate-400 mx-1">→</span>
+          <span className={postPct !== null ? 'text-[#233d76]' : 'text-slate-400'}>
+            {postPct !== null ? `${postPct}%` : '-'}
+          </span>
+        </div>
+        {delta !== null ? (
+          <span
+            className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+              delta > 0
+                ? 'bg-emerald-50 text-emerald-700'
+                : delta < 0
+                ? 'bg-rose-50 text-rose-700'
+                : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            {delta > 0 ? `+${delta}%` : `${delta}%`}
+          </span>
+        ) : (
+          <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-full">
+            {postPct === null
+              ? language === 'mr'
+                ? 'उत्तर बाकी'
+                : 'Post Pending'
+              : language === 'mr'
+              ? 'पूर्व बाकी'
+              : 'Pre Pending'}
+          </span>
+        )}
+      </div>
+    );
   };
 
   // --- Filtered Data ---
   const q = searchTerm.toLowerCase().trim();
 
+  const fySchools = schools.filter((s) => matchesFinancialYear(s.financialYear, financialYear));
+  const fySchoolIds = new Set(fySchools.map((s) => s.id));
+  const fyStudents = students.filter(
+    (st) => matchesFinancialYear(st.financialYear, financialYear) && fySchoolIds.has(st.schoolId)
+  );
+  const fySessionLogs = sessionLogs.filter(
+    (l) => matchesFinancialYear(l.financialYear, financialYear) && fySchoolIds.has(l.schoolId)
+  );
+
   // 1. Filtered Schools
-  const filteredSchools = schools.filter((s) => {
+  const filteredSchools = fySchools.filter((s) => {
     if (filterOrg !== 'ALL' && (s.organizationCode || 'TRST_DIRECT') !== filterOrg) return false;
     if (q) {
       const match =
@@ -65,9 +136,19 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
     return true;
   });
 
-  // 2. Filtered Trainers
+  // 2. Filtered Trainers (scoped to selected Financial Year when FY !== 'ALL')
   const filteredTrainers = fieldTrainers.filter((tr) => {
     if (filterOrg !== 'ALL' && (tr.organizationCode || 'TRST_DIRECT') !== filterOrg) return false;
+    if (financialYear !== 'ALL') {
+      const hasFySchool = fySchools.some(
+        (s) =>
+          s.assignedTrainerId === tr.id ||
+          (tr.authUserId && s.assignedTrainerId === tr.authUserId) ||
+          s.assignedTrainerName === tr.fullName
+      );
+      const hasFySession = fySessionLogs.some((l) => l.conductedBy === tr.id);
+      if (!hasFySchool && !hasFySession) return false;
+    }
     if (q) {
       const match =
         tr.fullName.toLowerCase().includes(q) ||
@@ -78,12 +159,22 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
     return true;
   });
 
-  // 3. Filtered Students
-  const filteredStudents = students.filter((st) => {
+  // 3. Available Std & Class/Division options for current school scope
+  const availableClassDivisions = Array.from(
+    new Set(
+      fyStudents
+        .filter((st) => filterSchoolId === 'ALL' || st.schoolId === filterSchoolId)
+        .map((st) => `${(st.standard || '8').trim()}-${(st.division || 'A').trim().toUpperCase()}`)
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
+  // 4. Filtered Students
+  const filteredStudents = fyStudents.filter((st) => {
     if (filterSchoolId !== 'ALL' && st.schoolId !== filterSchoolId) return false;
-    if (filterGender !== 'ALL' && st.gender !== filterGender) return false;
+    const stClassKey = `${(st.standard || '8').trim()}-${(st.division || 'A').trim().toUpperCase()}`;
+    if (filterClassDivision !== 'ALL' && stClassKey !== filterClassDivision) return false;
     if (q) {
-      const sch = schools.find((s) => s.id === st.schoolId);
+      const sch = fySchools.find((s) => s.id === st.schoolId);
       const match =
         st.fullName.toLowerCase().includes(q) ||
         `s-${st.bundleSequenceNo}`.includes(q) ||
@@ -93,16 +184,28 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
     return true;
   });
 
-  const handleTabChange = (tab: 'SCHOOLS' | 'TRAINERS' | 'STUDENTS') => {
+  const handleTabChange = (tab: 'SCHOOLS' | 'TRAINERS' | 'STUDENTS' | 'AUDIT') => {
     setActiveTab(tab);
     setSearchTerm('');
+  };
+
+  const openSchoolBundleAudit = (schoolId: string) => {
+    setAuditTargetStudentId(undefined);
+    setAuditTargetSchoolId(schoolId);
+    setActiveTab('AUDIT');
+  };
+
+  const openStudentAnswerAudit = (studentId: string, schoolId: string) => {
+    setAuditTargetSchoolId(schoolId);
+    setAuditTargetStudentId(studentId);
+    setActiveTab('AUDIT');
   };
 
   return (
     <div className="space-y-4 w-full">
       {/* Simple Sub-Tabs */}
       <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="grid grid-cols-3 sm:flex sm:items-center gap-1.5 sm:gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => handleTabChange('SCHOOLS')}
@@ -112,7 +215,7 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            {language === 'mr' ? `शाळा (${schools.length})` : `Schools (${schools.length})`}
+            {language === 'mr' ? `शाळा (${fySchools.length})` : `Schools (${fySchools.length})`}
           </button>
 
           <button
@@ -125,8 +228,8 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
             }`}
           >
             {language === 'mr'
-              ? `प्रशिक्षक (${fieldTrainers.length})`
-              : `Trainers (${fieldTrainers.length})`}
+              ? `प्रशिक्षक (${filteredTrainers.length})`
+              : `Trainers (${filteredTrainers.length})`}
           </button>
 
           <button
@@ -138,12 +241,26 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            {language === 'mr' ? `विद्यार्थी (${students.length})` : `Students (${students.length})`}
+            {language === 'mr' ? `विद्यार्थी (${fyStudents.length})` : `Students (${fyStudents.length})`}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange('AUDIT')}
+            className={`inline-flex items-center justify-center space-x-1.5 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer text-center ${
+              activeTab === 'AUDIT'
+                ? 'bg-[#233d76] text-white'
+                : 'bg-[#f0da9a]/40 text-[#233d76] hover:bg-[#f0da9a]/70 border border-[#dfaf27]/50'
+            }`}
+          >
+            <Stamp className="w-3.5 h-3.5 text-[#dfaf27]" />
+            <span>{language === 'mr' ? 'गठ्ठा पडताळणी (Audit)' : 'Bundle Audit'}</span>
           </button>
         </div>
 
         {/* Search & Filter Controls */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto justify-end">
+        {activeTab !== 'AUDIT' && (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto justify-end">
           <div className="relative w-full sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -168,37 +285,155 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
 
           {activeTab === 'STUDENTS' && (
             <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
-              <select
-                id="supervision-school-filter"
-                name="schoolFilter"
-                aria-label={language === 'mr' ? 'शाळा निवडा' : 'Filter by school'}
-                value={filterSchoolId}
-                onChange={(e) => setFilterSchoolId(e.target.value)}
-                className="w-full sm:w-auto text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-700 font-semibold cursor-pointer truncate"
-              >
-                <option value="ALL">{language === 'mr' ? 'सर्व शाळा' : 'All Schools'}</option>
-                {schools.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+              {/* School Filter Dropdown */}
+              <div className="relative" data-supervision-dropdown="school">
+                <button
+                  id="supervision-school-filter"
+                  type="button"
+                  aria-label={language === 'mr' ? 'शाळा निवडा' : 'Filter by school'}
+                  aria-expanded={openStudentDropdown === 'SCHOOL'}
+                  onClick={() =>
+                    setOpenStudentDropdown((prev) => (prev === 'SCHOOL' ? null : 'SCHOOL'))
+                  }
+                  className="w-full sm:w-52 flex items-center justify-between gap-2 text-sm bg-white border border-slate-300 hover:border-[#233d76] rounded-lg px-3 py-2 text-slate-700 font-semibold cursor-pointer"
+                >
+                  <span className="truncate">
+                    {filterSchoolId === 'ALL'
+                      ? language === 'mr'
+                        ? 'सर्व शाळा'
+                        : 'All Schools'
+                      : fySchools.find((s) => s.id === filterSchoolId)?.name || 'School'}
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                      openStudentDropdown === 'SCHOOL' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {openStudentDropdown === 'SCHOOL' && (
+                  <div className="absolute right-0 mt-1.5 w-64 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1 max-h-60 overflow-y-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterSchoolId('ALL');
+                        setFilterClassDivision('ALL');
+                        setOpenStudentDropdown(null);
+                      }}
+                      className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                        filterSchoolId === 'ALL'
+                          ? 'bg-[#233d76]/10 text-[#233d76] font-extrabold'
+                          : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                      }`}
+                    >
+                      <span>{language === 'mr' ? 'सर्व शाळा' : 'All Schools'}</span>
+                      {filterSchoolId === 'ALL' && (
+                        <Check className="w-3.5 h-3.5 text-[#233d76] shrink-0" />
+                      )}
+                    </button>
+                    {fySchools.map((s) => {
+                      const isSelected = filterSchoolId === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            setFilterSchoolId(s.id);
+                            setFilterClassDivision('ALL');
+                            setOpenStudentDropdown(null);
+                          }}
+                          className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#233d76]/10 text-[#233d76] font-extrabold'
+                              : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                          }`}
+                        >
+                          <span className="truncate">{s.name}</span>
+                          {isSelected && (
+                            <Check className="w-3.5 h-3.5 text-[#233d76] shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
-              <select
-                id="supervision-gender-filter"
-                name="genderFilter"
-                aria-label={language === 'mr' ? 'लिंग निवडा' : 'Filter by gender'}
-                value={filterGender}
-                onChange={(e) => setFilterGender(e.target.value)}
-                className="w-full sm:w-auto text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-700 font-semibold cursor-pointer"
-              >
-                <option value="ALL">{language === 'mr' ? 'सर्व लिंग' : 'All'}</option>
-                <option value="FEMALE">{language === 'mr' ? 'मुली' : 'Girls'}</option>
-                <option value="MALE">{language === 'mr' ? 'मुलगे' : 'Boys'}</option>
-              </select>
+              {/* Std & Class/Division Filter Dropdown */}
+              <div className="relative" data-supervision-dropdown="class">
+                <button
+                  id="supervision-class-filter"
+                  type="button"
+                  aria-label={language === 'mr' ? 'इयत्ता व वर्ग निवडा' : 'Filter by Std & Class'}
+                  aria-expanded={openStudentDropdown === 'CLASS'}
+                  onClick={() =>
+                    setOpenStudentDropdown((prev) => (prev === 'CLASS' ? null : 'CLASS'))
+                  }
+                  className="w-full sm:w-44 flex items-center justify-between gap-2 text-sm bg-white border border-slate-300 hover:border-[#233d76] rounded-lg px-3 py-2 text-slate-700 font-semibold cursor-pointer"
+                >
+                  <span className="truncate">
+                    {filterClassDivision === 'ALL'
+                      ? language === 'mr'
+                        ? 'सर्व इयत्ता / वर्ग'
+                        : 'All Std & Class'
+                      : language === 'mr'
+                      ? `इयत्ता ${filterClassDivision}`
+                      : `Std. ${filterClassDivision}`}
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                      openStudentDropdown === 'CLASS' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {openStudentDropdown === 'CLASS' && (
+                  <div className="absolute right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1 max-h-60 overflow-y-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterClassDivision('ALL');
+                        setOpenStudentDropdown(null);
+                      }}
+                      className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                        filterClassDivision === 'ALL'
+                          ? 'bg-[#233d76]/10 text-[#233d76] font-extrabold'
+                          : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                      }`}
+                    >
+                      <span>{language === 'mr' ? 'सर्व इयत्ता / वर्ग' : 'All Std & Class'}</span>
+                      {filterClassDivision === 'ALL' && (
+                        <Check className="w-3.5 h-3.5 text-[#233d76] shrink-0" />
+                      )}
+                    </button>
+                    {availableClassDivisions.map((cd) => {
+                      const isSelected = filterClassDivision === cd;
+                      return (
+                        <button
+                          key={cd}
+                          type="button"
+                          onClick={() => {
+                            setFilterClassDivision(cd);
+                            setOpenStudentDropdown(null);
+                          }}
+                          className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#233d76]/10 text-[#233d76] font-extrabold'
+                              : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                          }`}
+                        >
+                          <span>{language === 'mr' ? `इयत्ता ${cd}` : `Std. ${cd}`}</span>
+                          {isSelected && (
+                            <Check className="w-3.5 h-3.5 text-[#233d76] shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* ======================================================= */}
@@ -214,21 +449,44 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
                   <th className="py-3 px-4">{language === 'mr' ? 'शाळेचे नाव' : 'School Name'}</th>
                   <th className="py-3 px-4">{language === 'mr' ? 'गाव / तालुका' : 'Location'}</th>
                   <th className="py-3 px-4">{language === 'mr' ? 'क्षेत्र प्रशिक्षक' : 'Field Trainer'}</th>
+                  <th className="py-3 px-4">{language === 'mr' ? 'तुकडी व चाचण्या' : 'Divisions & Tests'}</th>
                   <th className="py-3 px-4 text-center">{language === 'mr' ? 'विद्यार्थी' : 'Students'}</th>
-                  <th className="py-3 px-4 text-center">{language === 'mr' ? 'सत्रे (२५)' : 'Sessions (25)'}</th>
+                  <th className="py-3 px-4 text-center">{language === 'mr' ? 'सत्रे' : 'Sessions'}</th>
+                  <th className="py-3 px-4 text-center">{language === 'mr' ? 'शाळा कागदपत्रे' : 'School Docs'}</th>
+                  <th className="py-3 px-4 text-center">{language === 'mr' ? 'गठ्ठा पडताळणी' : 'Bundle Audit'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredSchools.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-400">
+                    <td colSpan={9} className="py-8 text-center text-slate-400">
                       {language === 'mr' ? 'शाळा आढळली नाही' : 'No schools found'}
                     </td>
                   </tr>
                 ) : (
                   filteredSchools.map((school, i) => {
-                    const studentCount = students.filter((s) => s.schoolId === school.id).length;
-                    const sessionCount = sessionLogs.filter((l) => l.schoolId === school.id).length;
+                    const schoolSts = fyStudents.filter((s) => s.schoolId === school.id);
+                    const studentCount = schoolSts.length;
+                    const divSet = Array.from(
+                      new Set(schoolSts.map((s) => `${s.standard || '8'}-${s.division || 'A'}`))
+                    );
+                    const preCount = schoolSts.filter((st) =>
+                      assessmentPairs.some((p) => p.studentId === st.id && Boolean(p.preTest))
+                    ).length;
+                    const postCount = schoolSts.filter((st) =>
+                      assessmentPairs.some((p) => p.studentId === st.id && Boolean(p.postTest))
+                    ).length;
+                    const sessionCount = fySessionLogs.filter((l) => l.schoolId === school.id).length;
+                    const schoolAudits = bundleAudits.filter(
+                      (a) => a.schoolId === school.id && matchesFinancialYear(a.financialYear, financialYear)
+                    );
+                    const isVerified = schoolAudits.some((a) => a.status === 'VERIFIED_FOR_PAYMENT');
+                    const needsFix = !isVerified && schoolAudits.some((a) => a.status === 'NEEDS_CORRECTION');
+
+                    const schoolDocs = schoolDocuments.filter((d) => d.schoolId === school.id);
+                    const hasReqLetter = schoolDocs.some((d) => d.documentType === 'REQUEST_LETTER');
+                    const hasStamped = schoolDocs.some((d) => d.documentType === 'STAMPED_COMPLETION_SHEET');
+                    const docsCount = (hasReqLetter ? 1 : 0) + (hasStamped ? 1 : 0);
 
                     return (
                       <tr key={school.id} className="hover:bg-slate-50 transition-colors">
@@ -247,13 +505,63 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
                         <td className="py-3 px-4 font-semibold text-slate-800">
                           {getTrainerName(school)}
                         </td>
+                        <td className="py-3 px-4 text-xs">
+                          <div className="font-bold text-[#233d76]">
+                            {divSet.length > 0 ? divSet.join(', ') : '-'}
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono">
+                            Pre: {preCount}/{studentCount} • Post: {postCount}/{studentCount}
+                          </div>
+                        </td>
                         <td className="py-3 px-4 text-center font-bold text-slate-800">
                           {studentCount}
                         </td>
                         <td className="py-3 px-4 text-center">
                           <span className="font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md text-xs">
-                            {sessionCount}/25
+                            {sessionCount}
                           </span>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setDocsModalSchool(school)}
+                            className={`inline-flex items-center space-x-1 text-xs font-bold px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                              docsCount === 2
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                            }`}
+                          >
+                            <FileText className="w-3 h-3" />
+                            <span>{docsCount}/2</span>
+                          </button>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <button
+                            type="button"
+                            onClick={() => openSchoolBundleAudit(school.id)}
+                            className={`inline-flex items-center space-x-1 text-xs font-bold px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                              isVerified
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                                : needsFix
+                                ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                : 'bg-[#233d76] text-white border-[#233d76] hover:bg-[#1a2d57]'
+                            }`}
+                          >
+                            <Stamp className="w-3 h-3" />
+                            <span>
+                              {isVerified
+                                ? language === 'mr'
+                                  ? 'तपासले ✓'
+                                  : 'Checked ✓'
+                                : needsFix
+                                ? language === 'mr'
+                                  ? 'दुरुस्ती'
+                                  : 'Needs Fix'
+                                : language === 'mr'
+                                ? 'तपासा →'
+                                : 'Audit →'}
+                            </span>
+                          </button>
                         </td>
                       </tr>
                     );
@@ -292,14 +600,17 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
                   </tr>
                 ) : (
                   filteredTrainers.map((tr, i) => {
-                    const assigned = schools.filter(
-                      (s) => s.assignedTrainerId === tr.id || s.assignedTrainerName === tr.fullName
+                    const assigned = fySchools.filter(
+                      (s) =>
+                        s.assignedTrainerId === tr.id ||
+                        (tr.authUserId && s.assignedTrainerId === tr.authUserId) ||
+                        s.assignedTrainerName === tr.fullName
                     );
-                    const studentCount = assigned.reduce(
-                      (acc, sch) => acc + students.filter((st) => st.schoolId === sch.id).length,
-                      0
-                    );
-                    const sessionCount = sessionLogs.filter((l) => l.conductedBy === tr.id).length;
+                    const assignedIds = new Set(assigned.map((s) => s.id));
+                    const studentCount = fyStudents.filter((st) => assignedIds.has(st.schoolId)).length;
+                    const sessionCount = fySessionLogs.filter(
+                      (l) => assignedIds.has(l.schoolId) || l.conductedBy === tr.id
+                    ).length;
 
                     return (
                       <tr key={tr.id} className="hover:bg-slate-50 transition-colors">
@@ -350,15 +661,31 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
                   <th className="py-3 px-4 text-center">{language === 'mr' ? 'लिंग' : 'Gender'}</th>
                   <th className="py-3 px-4">{language === 'mr' ? 'शाळा' : 'School'}</th>
                   <th className="py-3 px-4">{language === 'mr' ? 'क्षेत्र प्रशिक्षक' : 'Field Trainer'}</th>
-                  <th className="py-3 px-4 text-center">{language === 'mr' ? 'चाचणी १ (MKMH)' : 'Paper 1'}</th>
-                  <th className="py-3 px-4 text-center">{language === 'mr' ? 'चाचणी २ (MMAT)' : 'Paper 2'}</th>
-                  <th className="py-3 px-4 text-center">{language === 'mr' ? 'चाचणी ३ (ERT)' : 'Paper 3'}</th>
+                  <th className="py-3 px-4 text-center">
+                    <div>{language === 'mr' ? 'चाचणी १ (MKMH)' : 'Paper 1 (MKMH)'}</div>
+                    <div className="text-[10px] font-medium text-slate-500">
+                      {language === 'mr' ? 'पूर्व → उत्तर' : 'Pre → Post'}
+                    </div>
+                  </th>
+                  <th className="py-3 px-4 text-center">
+                    <div>{language === 'mr' ? 'चाचणी २ (MMAT)' : 'Paper 2 (MMAT)'}</div>
+                    <div className="text-[10px] font-medium text-slate-500">
+                      {language === 'mr' ? 'पूर्व → उत्तर' : 'Pre → Post'}
+                    </div>
+                  </th>
+                  <th className="py-3 px-4 text-center">
+                    <div>{language === 'mr' ? 'चाचणी ३ (ERT)' : 'Paper 3 (ERT)'}</div>
+                    <div className="text-[10px] font-medium text-slate-500">
+                      {language === 'mr' ? 'पूर्व → उत्तर' : 'Pre → Post'}
+                    </div>
+                  </th>
+                  <th className="py-3 px-4 text-center">{language === 'mr' ? 'पर्याय पहा' : 'Inspect'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-400">
+                    <td colSpan={9} className="py-8 text-center text-slate-400">
                       {language === 'mr' ? 'विद्यार्थी आढळले नाहीत' : 'No students found'}
                     </td>
                   </tr>
@@ -374,7 +701,7 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
                         <td className="py-3 px-4 font-bold text-slate-900">
                           {st.fullName}
                           <span className="text-xs text-slate-500 font-medium ml-1.5">
-                            ({language === 'mr' ? `इ. ${st.standard || '८'}` : `Std. ${st.standard || '8'}`})
+                            ({language === 'mr' ? `इ. ${st.standard || '८'}-${st.division || 'A'}` : `Std. ${st.standard || '8'}-${st.division || 'A'}`})
                           </span>
                         </td>
                         <td className="py-3 px-4 text-center">
@@ -392,14 +719,24 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
                         </td>
                         <td className="py-3 px-4 text-slate-700 font-medium">{sch?.name || '-'}</td>
                         <td className="py-3 px-4 text-slate-700 font-medium">{getTrainerName(sch)}</td>
-                        <td className="py-3 px-4 text-center font-mono font-bold text-slate-800">
-                          {getPaperScore(st.id, 'MKMH')}
+                        <td className="py-3 px-4 text-center">
+                          {renderPaperCell(st.id, 'MKMH')}
                         </td>
-                        <td className="py-3 px-4 text-center font-mono font-bold text-slate-800">
-                          {getPaperScore(st.id, 'MMAT')}
+                        <td className="py-3 px-4 text-center">
+                          {renderPaperCell(st.id, 'MMAT')}
                         </td>
-                        <td className="py-3 px-4 text-center font-mono font-bold text-slate-800">
-                          {getPaperScore(st.id, 'ERT')}
+                        <td className="py-3 px-4 text-center">
+                          {renderPaperCell(st.id, 'ERT')}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <button
+                            type="button"
+                            onClick={() => openStudentAnswerAudit(st.id, st.schoolId)}
+                            className="inline-flex items-center space-x-1 text-xs font-bold text-[#233d76] bg-slate-100 hover:bg-[#f0da9a]/60 px-2.5 py-1 rounded-lg border border-slate-200 cursor-pointer transition-colors"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>{language === 'mr' ? 'उत्तरे' : 'Check'}</span>
+                          </button>
                         </td>
                       </tr>
                     );
@@ -409,6 +746,26 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
             </table>
           </div>
         </div>
+      )}
+
+      {/* ======================================================= */}
+      {/* 4. PHYSICAL BUNDLE AUDIT & PAYMENT VERIFICATION DESK    */}
+      {/* ======================================================= */}
+      {activeTab === 'AUDIT' && (
+        <BundleAuditDesk
+          initialSchoolId={auditTargetSchoolId}
+          initialStudentId={auditTargetStudentId}
+          onBackToSchools={() => setActiveTab('SCHOOLS')}
+        />
+      )}
+
+      {docsModalSchool && (
+        <SchoolDocsModal
+          school={docsModalSchool}
+          documents={schoolDocuments.filter((d) => d.schoolId === docsModalSchool.id)}
+          language={language}
+          onClose={() => setDocsModalSchool(null)}
+        />
       )}
     </div>
   );

@@ -14,13 +14,10 @@ import {
   FileText,
   CheckCircle2,
   ShieldCheck,
-  ArrowLeft,
   Trash2,
   Eye,
   X,
   Loader2,
-  Sparkles,
-  Building2,
 } from 'lucide-react';
 
 interface Props {
@@ -69,19 +66,23 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
   const requestLetterInputRef = useRef<HTMLInputElement>(null);
   const stampedSheetInputRef = useRef<HTMLInputElement>(null);
 
+  const activeSchoolId = activeSchool?.id;
+
   // Fetch documents whenever activeSchool changes
   useEffect(() => {
-    if (!activeSchool) {
-      setDocuments([]);
+    if (!activeSchoolId) {
+      queueMicrotask(() => setDocuments([]));
       return;
     }
 
     let isMounted = true;
-    setIsLoading(true);
+    queueMicrotask(() => {
+      if (isMounted) setIsLoading(true);
+    });
 
     if (apiService.isConnected()) {
       apiService
-        .getSchoolDocuments(activeSchool.id)
+        .getSchoolDocuments(activeSchoolId)
         .then((backendDocs) => {
           if (isMounted) {
             setDocuments(backendDocs || []);
@@ -93,13 +94,15 @@ export const DocumentUpload: React.FC<Props> = ({ onBack }) => {
           if (isMounted) setIsLoading(false);
         });
     } else {
-      setIsLoading(false);
+      queueMicrotask(() => {
+        if (isMounted) setIsLoading(false);
+      });
     }
 
     return () => {
       isMounted = false;
     };
-  }, [activeSchool?.id]);
+  }, [activeSchoolId]);
 
   // Compress image helper using canvas
   const compressImage = (file: File): Promise<string> => {

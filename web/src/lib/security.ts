@@ -35,13 +35,39 @@ export const isSafeMediaUrl = (url?: string | null): boolean => {
   if (!trimmed) return false;
 
   if (trimmed.startsWith('https://')) {
-    return true;
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
+    } catch {
+      return false;
+    }
   }
 
   return (
     /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) ||
     /^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
   );
+};
+
+/**
+ * Validates that a URL is strictly safe for rendering inside an <img> tag
+ * (HTTPS without embedded credentials, or JPEG/PNG/WEBP base64 data URI).
+ */
+export const isSafeImageUrl = (url?: string | null): boolean => {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+
+  if (trimmed.startsWith('https://')) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
+    } catch {
+      return false;
+    }
+  }
+
+  return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed);
 };
 
 /**

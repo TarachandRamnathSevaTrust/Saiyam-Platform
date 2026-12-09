@@ -1,5 +1,5 @@
-import { Organization, School, UserProfile } from '@saiyam/shared';
-import { normalizeOrgCode } from './security';
+import type { Organization, School, UserProfile } from '@saiyam/shared';
+import { normalizeOrgCode } from './security.ts';
 
 /**
  * Resolve the Organization record associated with a logged-in Coordinator or Trainer,
@@ -136,8 +136,8 @@ export const findUserAssignmentConflict = (
   if (intendedRole === 'ORG_COORDINATOR') {
     if (user.role === 'FIELD_TRAINER' || user.role === 'HEAD_TRAINER') {
       return language === 'mr'
-        ? `वापरकर्ता ${user.email} हा आधीच क्षेत्र प्रशिक्षक (${userOrg || 'TRST'}) म्हणून नेमलेला आहे. त्याला दुसऱ्या संस्थेचा समन्वयक करता येत नाही.`
-        : `User ${user.email} is already assigned as a Field Trainer (${userOrg || 'TRST'}) and cannot be reassigned as Organization Coordinator.`;
+        ? `वापरकर्ता ${user.email} हा आधीच क्षेत्र प्रशिक्षक (${userOrg || 'TRUST'}) म्हणून नेमलेला आहे. त्याला दुसऱ्या संस्थेचा समन्वयक करता येत नाही.`
+        : `User ${user.email} is already assigned as a Field Trainer (${userOrg || 'TRUST'}) and cannot be reassigned as Organization Coordinator.`;
     }
     if (user.role === 'ORG_COORDINATOR' && userOrg && userOrg !== cleanTargetOrg) {
       return language === 'mr'

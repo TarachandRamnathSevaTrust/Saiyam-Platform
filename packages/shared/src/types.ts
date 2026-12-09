@@ -176,6 +176,8 @@ export interface SessionLog {
   id: string;
   schoolId: string;
   financialYear?: string;
+  standard: string;
+  division: string;
   sessionNumber: number;
   conductedDate: string;
   durationMinutes: number;
@@ -207,4 +209,21 @@ export interface DashboardStats {
   totalStudents: number;
   totalSessionsConducted: number;
   attendanceRate: number;
+}
+
+export type BundleAuditStatus = 'PENDING' | 'NEEDS_CORRECTION' | 'VERIFIED_FOR_PAYMENT';
+
+export interface BundleAuditRecord {
+  id: string;
+  schoolId: string;
+  financialYear?: string;
+  standard: string;
+  division: string;
+  parentMeetingDone: boolean;
+  spotCheckedStudentIds: string[];
+  status: BundleAuditStatus;
+  remarks?: string;
+  checkedById?: string;
+  checkedByName?: string;
+  checkedAt?: string;
 }

@@ -19,7 +19,7 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
   const [taluka, setTaluka] = useState('Pune');
   const [district, setDistrict] = useState('Pune');
   const [pinCode, setPinCode] = useState('411030');
-  const [programStartDate, setProgramStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [programStartDate, setProgramStartDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [representativeName, setRepresentativeName] = useState('');
   const [representativeContact, setRepresentativeContact] = useState('');
 

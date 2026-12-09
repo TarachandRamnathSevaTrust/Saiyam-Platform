@@ -13,27 +13,18 @@ import {
   Users,
   Plus,
   Trash2,
-  ShieldCheck,
   UserPlus,
-  Phone,
-  Mail,
   School as SchoolIcon,
   CheckCircle2,
-  AlertCircle,
+  AlertTriangle,
   Edit2,
-  Layers,
-  LogIn,
   X,
   KeyRound,
-  GraduationCap,
-  ArrowRight,
   Database,
-  Sparkles,
   UserCheck,
   RefreshCw,
   Eye,
   EyeOff,
-  Lock,
   ChevronDown,
 } from 'lucide-react';
 import { Organization, UserProfile, School } from '@saiyam/shared';
@@ -51,7 +42,10 @@ export const GovernancePanel: React.FC = () => {
     updateUser,
     schools,
     students,
+    assessmentPairs,
+    sessionLogs,
     assignTrainerToSchool,
+    deleteSchool,
     language,
   } = useApp();
 
@@ -92,6 +86,10 @@ export const GovernancePanel: React.FC = () => {
   const [selectedOrgCode, setSelectedOrgCode] = useState('');
   const [isSavingTrainer, setIsSavingTrainer] = useState(false);
   const [editingSchoolId, setEditingSchoolId] = useState<string | null>(null);
+  const [pendingDeleteTrainer, setPendingDeleteTrainer] = useState<UserProfile | null>(null);
+  const [pendingDeleteSchool, setPendingDeleteSchool] = useState<School | null>(null);
+  const [isDeletingTarget, setIsDeletingTarget] = useState(false);
+  const [deleteTargetError, setDeleteTargetError] = useState<string | null>(null);
 
   // Feedback notifications
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
@@ -103,6 +101,83 @@ export const GovernancePanel: React.FC = () => {
     setToastKey((k) => k + 1);
     if (notifyTimerRef.current) clearTimeout(notifyTimerRef.current);
     notifyTimerRef.current = setTimeout(() => setNotification(null), 3500);
+  };
+
+  const getSchoolsForTrainer = (trainer: UserProfile): School[] => {
+    const trainerIds = new Set([trainer.id, trainer.authUserId].filter(Boolean));
+    return schools.filter(
+      (s) =>
+        (s.assignedTrainerId && trainerIds.has(s.assignedTrainerId)) ||
+        (!s.assignedTrainerId &&
+          s.assignedTrainerName?.trim().toLowerCase() === trainer.fullName.trim().toLowerCase())
+    );
+  };
+
+  const getImpactCountsForSchools = (targetSchools: School[]) => {
+    const targetSchoolIds = new Set(targetSchools.map((s) => s.id));
+    const targetStudents = students.filter((st) => targetSchoolIds.has(st.schoolId));
+    const targetStudentIds = new Set(targetStudents.map((st) => st.id));
+    const testCount = assessmentPairs.reduce((acc, p) => {
+      if (!targetStudentIds.has(p.studentId) && !(p.schoolId && targetSchoolIds.has(p.schoolId))) {
+        return acc;
+      }
+      return acc + (p.preTest ? 1 : 0) + (p.postTest ? 1 : 0);
+    }, 0);
+    const logCount = sessionLogs.filter((l) => targetSchoolIds.has(l.schoolId)).length;
+    return {
+      schoolCount: targetSchools.length,
+      studentCount: targetStudents.length,
+      testCount,
+      logCount,
+    };
+  };
+
+  const handleConfirmDeleteTrainer = async () => {
+    if (!pendingDeleteTrainer || isDeletingTarget) return;
+    setIsDeletingTarget(true);
+    setDeleteTargetError(null);
+    const res = await deleteUser(pendingDeleteTrainer.id);
+    setIsDeletingTarget(false);
+    if (!res.ok) {
+      setDeleteTargetError(
+        res.error ||
+          (language === 'mr'
+            ? 'प्रशिक्षक आणि डेटा हटवताना त्रुटी आली.'
+            : 'Failed to delete trainer and associated data.')
+      );
+      return;
+    }
+    const deletedName = pendingDeleteTrainer.fullName;
+    setPendingDeleteTrainer(null);
+    triggerNotify(
+      language === 'mr'
+        ? `${deletedName} आणि त्यांचा सर्व डेटा कायमस्वरूपी हटवला!`
+        : `Deleted ${deletedName} and all field data!`
+    );
+  };
+
+  const handleConfirmDeleteSchool = async () => {
+    if (!pendingDeleteSchool || isDeletingTarget) return;
+    setIsDeletingTarget(true);
+    setDeleteTargetError(null);
+    const res = await deleteSchool(pendingDeleteSchool.id);
+    setIsDeletingTarget(false);
+    if (!res.ok) {
+      setDeleteTargetError(
+        res.error ||
+          (language === 'mr'
+            ? 'शाळा आणि डेटा हटवताना त्रुटी आली.'
+            : 'Failed to delete school and associated data.')
+      );
+      return;
+    }
+    const deletedName = pendingDeleteSchool.name;
+    setPendingDeleteSchool(null);
+    triggerNotify(
+      language === 'mr'
+        ? `${deletedName} आणि त्यातील सर्व विद्यार्थी/चाचण्या हटवल्या!`
+        : `Deleted ${deletedName} and all student/session data!`
+    );
   };
 
   // --- Organization Handlers ---
@@ -557,7 +632,7 @@ export const GovernancePanel: React.FC = () => {
                   {language === 'mr' ? 'संस्था जोडा' : 'Add Organization'}
                 </div>
                 <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                  {language === 'mr' ? 'TRST Direct किंवा भागीदार NGO तयार करा.' : 'Create in-house or partner NGO entity.'}
+                  {language === 'mr' ? 'TRUST Direct किंवा भागीदार NGO तयार करा.' : 'Create in-house or partner NGO entity.'}
                 </p>
               </div>
             </div>
@@ -841,7 +916,7 @@ export const GovernancePanel: React.FC = () => {
                     onChange={(e) => setOrgType(e.target.value as any)}
                     className="w-full p-2.5 rounded-xl border border-slate-200 font-bold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
                   >
-                    <option value="IN_HOUSE">{language === 'mr' ? '🏛️ थेट TRST (अंतर्गत)' : '🏛️ In-House (TRST Direct)'}</option>
+                    <option value="IN_HOUSE">{language === 'mr' ? '🏛️ थेट TRUST (अंतर्गत)' : '🏛️ In-House (TRUST Direct)'}</option>
                     <option value="PARTNER_NGO">{language === 'mr' ? '🤝 भागीदार स्वयंसेवी संस्था' : '🤝 Partner NGO'}</option>
                     <option value="ACADEMIC_INSTITUTE">{language === 'mr' ? '📘 शैक्षणिक / संशोधन संस्था' : '📘 Academic / Research Institute'}</option>
                     <option value="GOVERNMENT">{language === 'mr' ? '🏛️ शासकीय संस्था' : '🏛️ Government Body'}</option>
@@ -1350,7 +1425,7 @@ export const GovernancePanel: React.FC = () => {
                     onChange={(e) => setSelectedOrgCode(e.target.value)}
                     className="w-full p-2.5 rounded-xl border border-slate-200 font-bold text-[#233d76] bg-slate-50 focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
                   >
-                    <option value="">-- {language === 'mr' ? 'थेट TRST अंतर्गत' : 'Direct TRST (In-House)'} --</option>
+                    <option value="">-- {language === 'mr' ? 'थेट TRUST अंतर्गत' : 'Direct TRUST (In-House)'} --</option>
                     {organizations.map((org) => (
                       <option key={org.id} value={org.code}>
                         {formatOrgName(org, language)} ({org.code})
@@ -1540,7 +1615,7 @@ export const GovernancePanel: React.FC = () => {
                 ) : (
                   fieldTrainers.map((tr) => {
                     const trainerOrg = organizations.find((o) => o.code === tr.organizationCode);
-                    const assignedSchools = schools.filter((s) => s.assignedTrainerId === tr.id);
+                    const assignedSchools = getSchoolsForTrainer(tr);
                     const assignedSchoolIds = new Set(assignedSchools.map((s) => s.id));
                     const assignedStudents = students.filter((st) => assignedSchoolIds.has(st.schoolId));
 
@@ -1565,7 +1640,7 @@ export const GovernancePanel: React.FC = () => {
                             </span>
                           ) : (
                             <span className="bg-amber-50 text-amber-800 font-semibold px-2 py-0.5 rounded text-[10px]">
-                              {language === 'mr' ? 'थेट TRST' : 'Direct TRST'}
+                              {language === 'mr' ? 'थेट TRUST' : 'Direct TRUST'}
                             </span>
                           )}
                         </td>
@@ -1603,13 +1678,16 @@ export const GovernancePanel: React.FC = () => {
                             {/* Delete */}
                             <button
                               onClick={() => {
-                                if (confirm(language === 'mr' ? `खात्री करा: ${tr.fullName} हे प्रशिक्षक काढून टाकायचे आहे का?` : `Are you sure you want to delete ${tr.fullName}?`)) {
-                                  deleteUser(tr.id);
-                                  triggerNotify(language === 'mr' ? 'प्रशिक्षक खाते हटवले!' : 'Trainer deleted!');
-                                }
+                                setDeleteTargetError(null);
+                                setPendingDeleteSchool(null);
+                                setPendingDeleteTrainer(tr);
                               }}
                               className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
-                              title={language === 'mr' ? 'हटवा' : 'Delete trainer'}
+                              title={
+                                language === 'mr'
+                                  ? 'प्रशिक्षक आणि सर्व डेटा हटवा'
+                                  : 'Delete trainer & all data'
+                              }
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -1657,12 +1735,13 @@ export const GovernancePanel: React.FC = () => {
                   <th className="px-4 py-3 text-left font-bold">{language === 'mr' ? 'गाव / शहर' : 'Location'}</th>
                   <th className="px-4 py-3 text-left font-bold">{language === 'mr' ? 'अंमलबजावणी संस्था' : 'Organization'}</th>
                   <th className="px-4 py-3 text-left font-bold">{language === 'mr' ? 'क्षेत्र प्रशिक्षक (मॅप केलेले)' : 'Mapped Field Trainer'}</th>
+                  <th className="px-4 py-3 text-center font-bold">{language === 'mr' ? 'कृती' : 'Action'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {schools.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="p-8 text-center text-slate-400">
+                    <td colSpan={5} className="p-8 text-center text-slate-400">
                       {language === 'mr'
                         ? 'अद्याप कोणत्याही शाळेची नोंद झालेली नाही. प्रशिक्षक जेव्हा शाळेत जाऊन नोंदणी करतील तेव्हा ती येथे दिसेल.'
                         : 'No schools registered yet. Registered field schools will appear here for allocation.'}
@@ -1671,11 +1750,12 @@ export const GovernancePanel: React.FC = () => {
                 ) : (
                   schools.map((school) => {
                     const mappedTrainer =
-                      fieldTrainers.find((t) => t.id === school.assignedTrainerId) ||
-                      fieldTrainers.find((t) => t.fullName === school.assignedTrainerName) ||
-                      (fieldTrainers.filter((t) => !school.organizationCode || t.organizationCode === school.organizationCode).length === 1
-                        ? fieldTrainers.filter((t) => !school.organizationCode || t.organizationCode === school.organizationCode)[0]
-                        : null);
+                      fieldTrainers.find(
+                        (t) =>
+                          t.id === school.assignedTrainerId ||
+                          (t.authUserId && t.authUserId === school.assignedTrainerId)
+                      ) ||
+                      fieldTrainers.find((t) => t.fullName === school.assignedTrainerName);
 
                     const isEditing = editingSchoolId === school.id;
 
@@ -1765,6 +1845,25 @@ export const GovernancePanel: React.FC = () => {
                             </div>
                           )}
                         </td>
+
+                        <td className="px-4 py-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteTargetError(null);
+                              setPendingDeleteTrainer(null);
+                              setPendingDeleteSchool(school);
+                            }}
+                            className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                            title={
+                              language === 'mr'
+                                ? 'शाळा आणि सर्व डेटा हटवा'
+                                : 'Delete school & all its data'
+                            }
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
                       </tr>
                     );
                   })
@@ -1774,6 +1873,163 @@ export const GovernancePanel: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Cascade Delete Warning Confirmation Modal (FT or Orphaned School) */}
+      {(pendingDeleteTrainer || pendingDeleteSchool) && (() => {
+        const targetSchools = pendingDeleteTrainer
+          ? getSchoolsForTrainer(pendingDeleteTrainer)
+          : pendingDeleteSchool
+          ? [pendingDeleteSchool]
+          : [];
+        const counts = getImpactCountsForSchools(targetSchools);
+        const isTrainerDelete = Boolean(pendingDeleteTrainer);
+        const targetLabel = pendingDeleteTrainer
+          ? pendingDeleteTrainer.fullName
+          : pendingDeleteSchool?.name || '';
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-rose-200 overflow-hidden animate-fadeIn">
+              <div className="bg-rose-600 px-5 py-4 text-white flex items-center justify-between">
+                <div className="flex items-center space-x-2.5">
+                  <AlertTriangle className="w-5 h-5 text-amber-200 shrink-0" />
+                  <h3 className="font-bold text-base">
+                    {language === 'mr'
+                      ? 'कायमस्वरूपी डेटा हटवण्याची चेतावणी'
+                      : 'Permanent Cascade Delete Warning'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={isDeletingTarget}
+                  onClick={() => {
+                    setPendingDeleteTrainer(null);
+                    setPendingDeleteSchool(null);
+                    setDeleteTargetError(null);
+                  }}
+                  className="text-rose-100 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <p className="text-sm text-slate-700 leading-relaxed">
+                  {isTrainerDelete ? (
+                    language === 'mr' ? (
+                      <>
+                        प्रशिक्षक <strong className="text-slate-900">{targetLabel}</strong> यांना हटवल्यास त्यांनी भरलेला{' '}
+                        <strong className="text-rose-700">सर्व डेटा (शाळा, विद्यार्थी, पूर्व/उत्तर चाचण्या, सत्र नोंदी व फोटो)</strong>{' '}
+                        डेटाबेसमधून कायमचा हटवला जाईल. ही कृती पूर्ववत करता येणार नाही.
+                      </>
+                    ) : (
+                      <>
+                        Deleting Field Trainer <strong className="text-slate-900">{targetLabel}</strong> will{' '}
+                        <strong className="text-rose-700">permanently delete all data filled by this FT</strong>{' '}
+                        (schools, students, Pre/Post assessments, session logs, photos, and bundle audits). This cannot be undone.
+                      </>
+                    )
+                  ) : language === 'mr' ? (
+                    <>
+                      शाळा <strong className="text-slate-900">{targetLabel}</strong> हटवल्यास त्यातील{' '}
+                      <strong className="text-rose-700">सर्व विद्यार्थी, चाचण्या आणि सत्र नोंदी</strong>{' '}
+                      डेटाबेसमधून कायमच्या हटवल्या जातील.
+                    </>
+                  ) : (
+                    <>
+                      Deleting school <strong className="text-slate-900">{targetLabel}</strong> will{' '}
+                      <strong className="text-rose-700">permanently delete all enrolled students, Pre/Post tests, session logs, and audits</strong>{' '}
+                      under this school.
+                    </>
+                  )}
+                </p>
+
+                <div className="grid grid-cols-3 gap-2.5 bg-rose-50/70 border border-rose-200 rounded-xl p-3 text-center">
+                  <div>
+                    <div className="text-lg font-black text-rose-700">{counts.schoolCount}</div>
+                    <div className="text-[11px] font-bold text-slate-600">
+                      {language === 'mr' ? 'शाळा' : 'Schools'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-lg font-black text-rose-700">{counts.studentCount}</div>
+                    <div className="text-[11px] font-bold text-slate-600">
+                      {language === 'mr' ? 'विद्यार्थी' : 'Students'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-lg font-black text-rose-700">
+                      {counts.testCount + counts.logCount}
+                    </div>
+                    <div className="text-[11px] font-bold text-slate-600">
+                      {language === 'mr' ? 'चाचण्या व सत्रे' : 'Tests & Logs'}
+                    </div>
+                  </div>
+                </div>
+
+                {targetSchools.length > 0 && isTrainerDelete && (
+                  <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 max-h-28 overflow-y-auto">
+                    <span className="font-bold text-slate-800 block mb-1">
+                      {language === 'mr' ? 'हटवल्या जाणाऱ्या शाळा:' : 'Affected Schools:'}
+                    </span>
+                    <ul className="list-disc list-inside space-y-0.5">
+                      {targetSchools.map((s) => (
+                        <li key={s.id} className="truncate">
+                          {s.name} ({s.financialYear || '2026-27'})
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {deleteTargetError && (
+                  <div className="bg-rose-50 border border-rose-300 text-rose-800 rounded-xl p-3 text-xs font-bold">
+                    {deleteTargetError}
+                  </div>
+                )}
+
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    disabled={isDeletingTarget}
+                    onClick={() => {
+                      setPendingDeleteTrainer(null);
+                      setPendingDeleteSchool(null);
+                      setDeleteTargetError(null);
+                    }}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                  >
+                    {language === 'mr' ? 'रद्द करा' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeletingTarget}
+                    onClick={
+                      isTrainerDelete ? handleConfirmDeleteTrainer : handleConfirmDeleteSchool
+                    }
+                    className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-xs flex items-center justify-center space-x-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      {isDeletingTarget
+                        ? language === 'mr'
+                          ? 'हटवत आहे...'
+                          : 'Deleting...'
+                        : isTrainerDelete
+                        ? language === 'mr'
+                          ? 'प्रशिक्षक व सर्व डेटा हटवा'
+                          : 'Delete FT & All Data'
+                        : language === 'mr'
+                        ? 'शाळा व सर्व डेटा हटवा'
+                        : 'Delete School & All Data'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <ActionToast
         message={notification?.message || null}
