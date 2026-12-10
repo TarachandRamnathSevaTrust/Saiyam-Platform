@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { apiService } from '../../lib/api';
-import { formatOrgName, generateOrgCode } from '../../lib/formatters';
+import { formatOrgName, generateOrgCode, getCurrentFinancialYear } from '../../lib/formatters';
 import { ActionToast } from '../common/ActionToast';
 import {
   getCoordinatorCandidates,
@@ -26,6 +26,7 @@ import {
   Eye,
   EyeOff,
   ChevronDown,
+  Calendar,
 } from 'lucide-react';
 import { Organization, UserProfile, School } from '@saiyam/shared';
 
@@ -46,6 +47,7 @@ export const GovernancePanel: React.FC = () => {
     sessionLogs,
     assignTrainerToSchool,
     deleteSchool,
+    availableFinancialYears,
     language,
   } = useApp();
 
@@ -84,6 +86,7 @@ export const GovernancePanel: React.FC = () => {
   const [trainerPassword, setTrainerPassword] = useState('');
   const [showTrainerPassword, setShowTrainerPassword] = useState(false);
   const [selectedOrgCode, setSelectedOrgCode] = useState('');
+  const [selectedTrainerFY, setSelectedTrainerFY] = useState(() => getCurrentFinancialYear());
   const [isSavingTrainer, setIsSavingTrainer] = useState(false);
   const [editingSchoolId, setEditingSchoolId] = useState<string | null>(null);
   const [pendingDeleteTrainer, setPendingDeleteTrainer] = useState<UserProfile | null>(null);
@@ -372,6 +375,7 @@ export const GovernancePanel: React.FC = () => {
     setTrainerPhone(user.phone || '');
     setTrainerEmail(user.email);
     setSelectedOrgCode(user.organizationCode || '');
+    setSelectedTrainerFY(user.financialYear || getCurrentFinancialYear());
     setTrainerPassword(''); // Optional password reset on edit
     setShowTrainerPassword(false);
     setIsAddingTrainer(true);
@@ -384,6 +388,7 @@ export const GovernancePanel: React.FC = () => {
       setTrainerEmail('');
       setTrainerPhone('');
       setSelectedOrgCode('');
+      setSelectedTrainerFY(getCurrentFinancialYear());
       return;
     }
     const found = users.find((u) => u.id === profileId);
@@ -392,6 +397,7 @@ export const GovernancePanel: React.FC = () => {
       setTrainerEmail(found.email);
       setTrainerPhone(found.phone || '');
       setSelectedOrgCode(found.organizationCode || '');
+      setSelectedTrainerFY(found.financialYear || getCurrentFinancialYear());
     }
   };
 
@@ -402,6 +408,7 @@ export const GovernancePanel: React.FC = () => {
     setTrainerEmail(u.email);
     setTrainerPhone(u.phone || '');
     setSelectedOrgCode(u.organizationCode || '');
+    setSelectedTrainerFY(u.financialYear || getCurrentFinancialYear());
     setTrainerPassword('');
     setShowTrainerPassword(false);
     setIsAddingTrainer(true);
@@ -414,6 +421,7 @@ export const GovernancePanel: React.FC = () => {
     setTrainerPhone('');
     setTrainerEmail('');
     setSelectedOrgCode('');
+    setSelectedTrainerFY(getCurrentFinancialYear());
     setTrainerPassword('');
     setShowTrainerPassword(false);
     setIsSavingTrainer(false);
@@ -470,6 +478,7 @@ export const GovernancePanel: React.FC = () => {
           role: 'FIELD_TRAINER',
           organizationId: assignedOrg?.id,
           organizationCode: selectedOrgCode || undefined,
+          financialYear: selectedTrainerFY,
         });
 
         // Update live Supabase profiles if connected
@@ -480,6 +489,7 @@ export const GovernancePanel: React.FC = () => {
             role: 'FIELD_TRAINER',
             organizationId: assignedOrg?.id,
             organizationCode: selectedOrgCode || undefined,
+            financialYear: selectedTrainerFY,
           });
         }
 
@@ -500,6 +510,7 @@ export const GovernancePanel: React.FC = () => {
             phone: trainerPhone.trim(),
             organizationId: assignedOrg?.id,
             organizationCode: selectedOrgCode || undefined,
+            financialYear: selectedTrainerFY,
           });
 
           if (result.error && !result.user) {
@@ -524,6 +535,7 @@ export const GovernancePanel: React.FC = () => {
             role: 'FIELD_TRAINER',
             organizationId: assignedOrg?.id,
             organizationCode: selectedOrgCode || undefined,
+            financialYear: selectedTrainerFY,
             authUserId: autoUuid,
             isActive: true,
           });
@@ -922,6 +934,30 @@ export const GovernancePanel: React.FC = () => {
                     <option value="GOVERNMENT">{language === 'mr' ? '🏛️ शासकीय संस्था' : '🏛️ Government Body'}</option>
                     <option value="OTHER">{language === 'mr' ? '🌐 इतर संस्था' : '🌐 Other Partner'}</option>
                   </select>
+                </div>
+
+                <div>
+                  <label htmlFor="gov-trainer-fy" className="font-bold text-slate-700 block mb-1">
+                    {language === 'mr' ? 'नेमलेले आर्थिक वर्ष (FY) *' : 'Assigned Financial Year (FY) *'}
+                  </label>
+                  <select
+                    id="gov-trainer-fy"
+                    name="selectedTrainerFY"
+                    value={selectedTrainerFY}
+                    onChange={(e) => setSelectedTrainerFY(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 font-bold text-[#233d76] bg-slate-50 focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
+                  >
+                    {availableFinancialYears.map((fy) => (
+                      <option key={fy} value={fy}>
+                        FY {fy}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    {language === 'mr'
+                      ? 'प्रशिक्षक फक्त याच आर्थिक वर्षात माहिती भरू शकेल.'
+                      : 'Trainer will be locked to this FY and cannot enter data in other years.'}
+                  </p>
                 </div>
 
                 <div>
@@ -1435,6 +1471,30 @@ export const GovernancePanel: React.FC = () => {
                 </div>
 
                 <div>
+                  <label htmlFor="gov-trainer-fy" className="font-bold text-slate-700 block mb-1">
+                    {language === 'mr' ? 'नेमलेले आर्थिक वर्ष (FY) *' : 'Assigned Financial Year (FY) *'}
+                  </label>
+                  <select
+                    id="gov-trainer-fy"
+                    name="selectedTrainerFY"
+                    value={selectedTrainerFY}
+                    onChange={(e) => setSelectedTrainerFY(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 font-bold text-[#233d76] bg-slate-50 focus:outline-hidden focus:ring-2 focus:ring-[#233d76]"
+                  >
+                    {availableFinancialYears.map((fy) => (
+                      <option key={fy} value={fy}>
+                        FY {fy}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    {language === 'mr'
+                      ? 'प्रशिक्षक फक्त याच आर्थिक वर्षात माहिती भरू शकेल.'
+                      : 'Trainer will be locked to this FY and cannot enter data in other years.'}
+                  </p>
+                </div>
+
+                <div>
                   {editingTrainerId || (selectedTrainerProfileId && selectedTrainerProfileId !== '__NEW__') ? (
                     <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 flex flex-col space-y-1">
                       <div className="font-bold flex items-center space-x-1.5 text-blue-800">
@@ -1634,15 +1694,21 @@ export const GovernancePanel: React.FC = () => {
                         </td>
 
                         <td className="px-4 py-3">
-                          {trainerOrg ? (
-                            <span className="bg-[#233d76]/10 text-[#233d76] font-bold px-2.5 py-1 rounded-md text-[11px] inline-block">
-                              {formatOrgName(trainerOrg, language)}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {trainerOrg ? (
+                              <span className="bg-[#233d76]/10 text-[#233d76] font-bold px-2.5 py-1 rounded-md text-[11px] inline-block">
+                                {formatOrgName(trainerOrg, language)}
+                              </span>
+                            ) : (
+                              <span className="bg-amber-50 text-amber-800 font-semibold px-2 py-0.5 rounded text-[10px]">
+                                {language === 'mr' ? 'थेट TRUST' : 'Direct TRUST'}
+                              </span>
+                            )}
+                            <span className="inline-flex items-center space-x-1 bg-slate-100 text-[#233d76] border border-slate-200 font-bold px-2 py-0.5 rounded-md text-[10px]">
+                              <Calendar className="w-3 h-3 text-[#dfaf27]" />
+                              <span>FY {tr.financialYear || getCurrentFinancialYear()}</span>
                             </span>
-                          ) : (
-                            <span className="bg-amber-50 text-amber-800 font-semibold px-2 py-0.5 rounded text-[10px]">
-                              {language === 'mr' ? 'थेट TRUST' : 'Direct TRUST'}
-                            </span>
-                          )}
+                          </div>
                         </td>
 
                         <td className="px-4 py-3 text-slate-600">

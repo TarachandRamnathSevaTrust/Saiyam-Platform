@@ -100,6 +100,7 @@ export const apiService = {
           phone: profileRow.phone || undefined,
           organizationId: profileRow.organization_id || undefined,
           organizationCode: profileRow.organization_code ? normalizeOrgCode(profileRow.organization_code) : undefined,
+          financialYear: profileRow.financial_year || undefined,
           isActive: profileRow.is_active ?? true,
           createdAt: profileRow.created_at,
         };
@@ -157,6 +158,7 @@ export const apiService = {
             phone: profileRow.phone || undefined,
             organizationId: profileRow.organization_id || undefined,
             organizationCode: profileRow.organization_code ? normalizeOrgCode(profileRow.organization_code) : undefined,
+            financialYear: profileRow.financial_year || undefined,
             isActive: profileRow.is_active ?? true,
             createdAt: profileRow.created_at,
           },
@@ -189,6 +191,7 @@ export const apiService = {
     phone?: string;
     organizationId?: string;
     organizationCode?: string;
+    financialYear?: string;
   }): Promise<{ user: UserProfile | null; error: string | null }> {
     if (!supabase) return { user: null, error: 'Supabase client not initialized' };
     try {
@@ -281,6 +284,7 @@ export const apiService = {
             phone: data.phone?.trim() || null,
             organization_id: data.organizationId || null,
             organization_code: data.organizationCode || null,
+            financial_year: data.financialYear || null,
             role: 'FIELD_TRAINER',
             is_active: true,
           },
@@ -301,15 +305,22 @@ export const apiService = {
         phone: data.phone?.trim(),
         organizationId: data.organizationId,
         organizationCode: data.organizationCode,
+        financialYear: profileRow?.financial_year || data.financialYear,
         role: 'FIELD_TRAINER',
         isActive: true,
         createdAt: profileRow?.created_at || new Date().toISOString(),
       };
 
+      const needsEmailConfirm = Boolean(
+        authData?.user && !authData.session && !authData.user.email_confirmed_at
+      );
+
       return {
         user: finalUser,
         error: alreadyRegistered
           ? 'User already exists in Supabase Auth. Profile linked to organization.'
+          : needsEmailConfirm
+          ? 'Trainer account created, but Supabase Auth requires email confirmation before password login. Disable "Confirm email" in Supabase Auth → Providers → Email (or confirm the user in Supabase Users).'
           : null,
       };
     } catch (err: any) {
@@ -345,6 +356,7 @@ export const apiService = {
         phone: row.phone || undefined,
         organizationId: row.organization_id || undefined,
         organizationCode: row.organization_code || undefined,
+        financialYear: row.financial_year || undefined,
         isActive: row.is_active ?? true,
         createdAt: row.created_at || new Date().toISOString().split('T')[0],
       }));
@@ -363,6 +375,7 @@ export const apiService = {
       if (updates.phone !== undefined) payload.phone = updates.phone;
       if (updates.organizationCode !== undefined) payload.organization_code = updates.organizationCode;
       if (updates.organizationId !== undefined) payload.organization_id = updates.organizationId;
+      if (updates.financialYear !== undefined) payload.financial_year = updates.financialYear || null;
       if (updates.isActive !== undefined) payload.is_active = updates.isActive;
 
       if (!isValidUuid(id)) return false;

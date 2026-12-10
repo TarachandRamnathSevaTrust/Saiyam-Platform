@@ -17,6 +17,7 @@ export const createIsolatedAuthClient = () => {
   if (!isSupabaseConfigured) return null;
   return createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
+      storageKey: 'sb-saiyam-isolated-auth',
       persistSession: false,
       autoRefreshToken: false,
       detectSessionInUrl: false,

@@ -30,6 +30,7 @@ export interface UserProfile {
   phone?: string;
   organizationId?: string; // null for TRUST_ADMIN who oversees all orgs
   organizationCode?: OrganizationCode;
+  financialYear?: string; // Assigned Financial Year lock for Field Trainers (e.g. '2026-27')
   isActive: boolean;
   createdAt: string;
 }

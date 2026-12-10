@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { ShieldCheck, LogOut, Calendar, Menu, X, Check, ChevronDown } from 'lucide-react';
+import { ShieldCheck, LogOut, Calendar, Menu, X, Check, ChevronDown, Lock } from 'lucide-react';
 import { formatOrgName } from '../../lib/formatters';
 
 export const Header: React.FC = () => {
@@ -51,6 +51,8 @@ export const Header: React.FC = () => {
 
   const isTrustAdmin = currentUser.role === 'TRUST_ADMIN';
   const isOrgCoordinator = currentUser.role === 'ORG_COORDINATOR';
+  const isFieldTrainerRole =
+    currentUser.role === 'FIELD_TRAINER' || currentUser.role === 'HEAD_TRAINER';
   const currentOrg = organizations.find((o) => o.code === currentUser.organizationCode);
 
   const roleLabel =
@@ -131,8 +133,18 @@ export const Header: React.FC = () => {
               </button>
             </div>
 
-            {/* Financial Year Selector (Desktop Custom Dropdown) */}
-            <div className="relative hidden sm:block" data-fy-menu="desktop">
+            {/* Financial Year Selector (Locked badge for Field Trainers; dropdown for Admin/Coordinator) */}
+            {isFieldTrainerRole ? (
+              <div
+                className="hidden sm:flex items-center space-x-2 text-sm font-bold px-3.5 py-1.5 rounded-lg border border-[#dfaf27]/60 bg-[#1a2d57] text-[#f0da9a] shadow-2xs select-none"
+                title={language === 'mr' ? 'नेमलेले आर्थिक वर्ष (लॉक केलेले)' : 'Assigned Financial Year (Locked)'}
+              >
+                <Calendar className="w-4 h-4 text-[#dfaf27] shrink-0" />
+                <span>FY {financialYear}</span>
+                <Lock className="w-3.5 h-3.5 text-[#dfaf27]/80 shrink-0" />
+              </div>
+            ) : (
+              <div className="relative hidden sm:block" data-fy-menu="desktop">
               <button
                 id="header-fy-select"
                 type="button"
@@ -191,6 +203,7 @@ export const Header: React.FC = () => {
                 </div>
               )}
             </div>
+            )}
 
             {/* 3-Line Square Menu Button (PC & Mobile: User Info, Designation, Org, DPDP Act & Logout) */}
             <div ref={mobileMenuRef} className="relative">
@@ -228,12 +241,21 @@ export const Header: React.FC = () => {
                     <span>DPDP Act (2023) Protected</span>
                   </div>
 
-                  {/* Financial Year Selector (Mobile) */}
+                  {/* Financial Year Selector (Mobile: Locked for FT, Selectable for Admin/Coordinator) */}
                   <div className="sm:hidden p-3 border-b border-slate-100 space-y-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center space-x-1.5">
                       <Calendar className="w-3.5 h-3.5 text-[#233d76]" />
                       <span>{language === 'mr' ? 'आर्थिक वर्ष' : 'Financial Year'}</span>
                     </span>
+                    {isFieldTrainerRole ? (
+                      <div className="flex items-center justify-between px-3 py-2 rounded-lg text-sm bg-[#233d76]/10 text-[#233d76] font-extrabold border border-[#233d76]/20">
+                        <span>FY {financialYear}</span>
+                        <span className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-600">
+                          <Lock className="w-3 h-3 text-[#dfaf27]" />
+                          <span>{language === 'mr' ? 'नियुक्त' : 'Assigned'}</span>
+                        </span>
+                      </div>
+                    ) : (
                     <div className="space-y-1.5">
                       {availableFinancialYears.map((fy) => {
                         const isSelected = financialYear === fy;
@@ -272,6 +294,7 @@ export const Header: React.FC = () => {
                         {financialYear === 'ALL' && <Check className="w-4 h-4 text-[#dfaf27]" />}
                       </button>
                     </div>
+                    )}
                   </div>
 
                   {/* Logout Action */}
@@ -316,7 +339,17 @@ export const Header: React.FC = () => {
           )}
         </div>
 
-        {/* Financial Year Selector (Mobile Custom Dropdown) */}
+        {/* Financial Year Selector (Mobile: Locked for FT, Dropdown for Admin/Coordinator) */}
+        {isFieldTrainerRole ? (
+          <div
+            className="shrink-0 flex items-center space-x-1.5 text-xs font-black rounded-lg border border-[#dfaf27]/70 bg-[#233d76] text-[#dfaf27] px-3 py-1 select-none"
+            title={language === 'mr' ? 'नेमलेले आर्थिक वर्ष' : 'Assigned Financial Year'}
+          >
+            <Calendar className="w-3.5 h-3.5 text-[#dfaf27] shrink-0" />
+            <span>FY {financialYear}</span>
+            <Lock className="w-3 h-3 text-[#dfaf27]/80 shrink-0" />
+          </div>
+        ) : (
         <div className="relative shrink-0" data-fy-menu="mobile">
           <button
             id="header-fy-select-mobile"
@@ -376,6 +409,7 @@ export const Header: React.FC = () => {
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Coordinator Sub-Bar for NGO Coordinator */}

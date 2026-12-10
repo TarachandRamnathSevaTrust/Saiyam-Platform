@@ -316,12 +316,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...schools.map((s) => s.financialYear),
         ...students.map((st) => st.financialYear),
         ...sessionLogs.map((l) => l.financialYear),
+        ...users.map((u) => u.financialYear),
       ]),
-    [schools, students, sessionLogs]
+    [schools, students, sessionLogs, users]
+  );
+
+  // Field Trainers are strictly locked to their assigned Financial Year (defaults to current FY)
+  // so they can never accidentally enter data into the wrong year.
+  const isFieldTrainerAccount =
+    currentUser.role === 'FIELD_TRAINER' || currentUser.role === 'HEAD_TRAINER';
+  const effectiveFinancialYear = isFieldTrainerAccount
+    ? currentUser.financialYear || currentDefaultFY
+    : financialYear;
+  const handleSetFinancialYear = useCallback(
+    (fy: string) => {
+      if (!isFieldTrainerAccount) {
+        setFinancialYear(fy);
+      }
+    },
+    [isFieldTrainerAccount]
   );
 
   // Active write FY (never write 'ALL' onto a concrete database record)
-  const activeWriteFY = financialYear === 'ALL' ? getCurrentFinancialYear() : financialYear;
+  const activeWriteFY =
+    effectiveFinancialYear === 'ALL' ? currentDefaultFY : effectiveFinancialYear;
 
   // Auto-hydrate from Supabase PostgreSQL backend
   const hydrateFromBackend = useCallback(async () => {
@@ -1396,8 +1414,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteUser,
         assignTrainerToSchool,
         deleteSchool,
-        financialYear,
-        setFinancialYear,
+        financialYear: effectiveFinancialYear,
+        setFinancialYear: handleSetFinancialYear,
         availableFinancialYears,
         language,
         setLanguage,
