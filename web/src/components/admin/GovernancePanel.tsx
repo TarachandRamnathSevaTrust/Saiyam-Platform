@@ -91,6 +91,7 @@ export const GovernancePanel: React.FC = () => {
   const [editingSchoolId, setEditingSchoolId] = useState<string | null>(null);
   const [pendingDeleteTrainer, setPendingDeleteTrainer] = useState<UserProfile | null>(null);
   const [pendingDeleteSchool, setPendingDeleteSchool] = useState<School | null>(null);
+  const [pendingDeleteOrg, setPendingDeleteOrg] = useState<Organization | null>(null);
   const [isDeletingTarget, setIsDeletingTarget] = useState(false);
   const [deleteTargetError, setDeleteTargetError] = useState<string | null>(null);
 
@@ -180,6 +181,30 @@ export const GovernancePanel: React.FC = () => {
       language === 'mr'
         ? `${deletedName} आणि त्यातील सर्व विद्यार्थी/चाचण्या हटवल्या!`
         : `Deleted ${deletedName} and all student/session data!`
+    );
+  };
+
+  const handleConfirmDeleteOrg = async () => {
+    if (!pendingDeleteOrg || isDeletingTarget) return;
+    setIsDeletingTarget(true);
+    setDeleteTargetError(null);
+    const res = await deleteOrganization(pendingDeleteOrg.id);
+    setIsDeletingTarget(false);
+    if (!res.ok) {
+      setDeleteTargetError(
+        res.error ||
+          (language === 'mr'
+            ? 'संस्था आणि संबंधित डेटा हटवताना त्रुटी आली.'
+            : 'Failed to delete organization and associated data.')
+      );
+      return;
+    }
+    const deletedName = pendingDeleteOrg.nameMr;
+    setPendingDeleteOrg(null);
+    triggerNotify(
+      language === 'mr'
+        ? `${deletedName} आणि संबंधित सर्व प्रशिक्षक, शाळा व डेटा कायमस्वरूपी हटवला!`
+        : `Deleted ${deletedName} and all linked trainers, schools & data!`
     );
   };
 
@@ -1294,18 +1319,18 @@ export const GovernancePanel: React.FC = () => {
                           <Edit2 className="w-3.5 h-3.5" />
                           <span>{language === 'mr' ? 'बदला' : 'Edit'}</span>
                         </button>
-                        <button
-                          onClick={() => {
-                            if (confirm(language === 'mr' ? `खात्री करा: ${org.nameMr} संस्था काढून टाकायची आहे का?` : `Are you sure you want to delete ${org.nameMr}?`)) {
-                              deleteOrganization(org.id);
-                              triggerNotify(language === 'mr' ? 'संस्था हटवली!' : 'Organization deleted!');
-                            }
-                          }}
-                          className="text-xs text-rose-600 hover:underline flex items-center space-x-1 cursor-pointer font-bold"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>{language === 'mr' ? 'हटवा' : 'Delete'}</span>
-                        </button>
+                        {org.code !== 'TRST_DIRECT' && (
+                          <button
+                            onClick={() => {
+                              setDeleteTargetError(null);
+                              setPendingDeleteOrg(org);
+                            }}
+                            className="text-xs text-rose-600 hover:underline flex items-center space-x-1 cursor-pointer font-bold"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{language === 'mr' ? 'हटवा' : 'Delete'}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1940,16 +1965,42 @@ export const GovernancePanel: React.FC = () => {
         </div>
       )}
 
-      {/* Cascade Delete Warning Confirmation Modal (FT or Orphaned School) */}
-      {(pendingDeleteTrainer || pendingDeleteSchool) && (() => {
-        const targetSchools = pendingDeleteTrainer
+      {/* Cascade Delete Warning Confirmation Modal (Org, FT, or Orphaned School) */}
+      {(pendingDeleteTrainer || pendingDeleteSchool || pendingDeleteOrg) && (() => {
+        const orgTrainers = pendingDeleteOrg
+          ? users.filter(
+              (u) =>
+                u.role !== 'TRUST_ADMIN' &&
+                (u.organizationId === pendingDeleteOrg.id ||
+                  (pendingDeleteOrg.code &&
+                    u.organizationCode?.toUpperCase() === pendingDeleteOrg.code.toUpperCase()))
+            )
+          : [];
+        const orgTrainerIds = new Set<string>();
+        orgTrainers.forEach((t) => {
+          orgTrainerIds.add(t.id);
+          if (t.authUserId) orgTrainerIds.add(t.authUserId);
+        });
+
+        const targetSchools = pendingDeleteOrg
+          ? schools.filter(
+              (s) =>
+                s.organizationId === pendingDeleteOrg.id ||
+                (pendingDeleteOrg.code &&
+                  s.organizationCode?.toUpperCase() === pendingDeleteOrg.code.toUpperCase()) ||
+                (s.assignedTrainerId && orgTrainerIds.has(s.assignedTrainerId))
+            )
+          : pendingDeleteTrainer
           ? getSchoolsForTrainer(pendingDeleteTrainer)
           : pendingDeleteSchool
           ? [pendingDeleteSchool]
           : [];
         const counts = getImpactCountsForSchools(targetSchools);
+        const isOrgDelete = Boolean(pendingDeleteOrg);
         const isTrainerDelete = Boolean(pendingDeleteTrainer);
-        const targetLabel = pendingDeleteTrainer
+        const targetLabel = pendingDeleteOrg
+          ? pendingDeleteOrg.nameMr
+          : pendingDeleteTrainer
           ? pendingDeleteTrainer.fullName
           : pendingDeleteSchool?.name || '';
 
@@ -1971,6 +2022,7 @@ export const GovernancePanel: React.FC = () => {
                   onClick={() => {
                     setPendingDeleteTrainer(null);
                     setPendingDeleteSchool(null);
+                    setPendingDeleteOrg(null);
                     setDeleteTargetError(null);
                   }}
                   className="text-rose-100 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
@@ -1981,7 +2033,25 @@ export const GovernancePanel: React.FC = () => {
 
               <div className="p-5 space-y-4">
                 <p className="text-sm text-slate-700 leading-relaxed">
-                  {isTrainerDelete ? (
+                  {isOrgDelete ? (
+                    language === 'mr' ? (
+                      <>
+                        संस्था <strong className="text-slate-900">{targetLabel}</strong> हटवल्यास तिच्याशी संबंधित{' '}
+                        <strong className="text-rose-700">
+                          सर्व Field Trainers, शाळा, विद्यार्थी, पूर्व/उत्तर चाचण्या, सत्र नोंदी, फोटो व कागदपत्रे
+                        </strong>{' '}
+                        डेटाबेसमधून कायमची हटवली जातील. ही कृती पूर्ववत करता येणार नाही.
+                      </>
+                    ) : (
+                      <>
+                        Deleting organization <strong className="text-slate-900">{targetLabel}</strong> will{' '}
+                        <strong className="text-rose-700">
+                          permanently delete all related Field Trainers, Schools, Students, Pre/Post assessments, session logs, photos, documents, and bundle audits
+                        </strong>{' '}
+                        linked to it. This cannot be undone.
+                      </>
+                    )
+                  ) : isTrainerDelete ? (
                     language === 'mr' ? (
                       <>
                         प्रशिक्षक <strong className="text-slate-900">{targetLabel}</strong> यांना हटवल्यास त्यांनी भरलेला{' '}
@@ -2010,7 +2080,19 @@ export const GovernancePanel: React.FC = () => {
                   )}
                 </p>
 
-                <div className="grid grid-cols-3 gap-2.5 bg-rose-50/70 border border-rose-200 rounded-xl p-3 text-center">
+                <div
+                  className={`grid ${
+                    isOrgDelete ? 'grid-cols-4' : 'grid-cols-3'
+                  } gap-2.5 bg-rose-50/70 border border-rose-200 rounded-xl p-3 text-center`}
+                >
+                  {isOrgDelete && (
+                    <div>
+                      <div className="text-lg font-black text-rose-700">{orgTrainers.length}</div>
+                      <div className="text-[11px] font-bold text-slate-600">
+                        {language === 'mr' ? 'प्रशिक्षक' : 'Trainers'}
+                      </div>
+                    </div>
+                  )}
                   <div>
                     <div className="text-lg font-black text-rose-700">{counts.schoolCount}</div>
                     <div className="text-[11px] font-bold text-slate-600">
@@ -2033,7 +2115,7 @@ export const GovernancePanel: React.FC = () => {
                   </div>
                 </div>
 
-                {targetSchools.length > 0 && isTrainerDelete && (
+                {targetSchools.length > 0 && (isTrainerDelete || isOrgDelete) && (
                   <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 max-h-28 overflow-y-auto">
                     <span className="font-bold text-slate-800 block mb-1">
                       {language === 'mr' ? 'हटवल्या जाणाऱ्या शाळा:' : 'Affected Schools:'}
@@ -2061,6 +2143,7 @@ export const GovernancePanel: React.FC = () => {
                     onClick={() => {
                       setPendingDeleteTrainer(null);
                       setPendingDeleteSchool(null);
+                      setPendingDeleteOrg(null);
                       setDeleteTargetError(null);
                     }}
                     className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer disabled:opacity-50"
@@ -2071,7 +2154,11 @@ export const GovernancePanel: React.FC = () => {
                     type="button"
                     disabled={isDeletingTarget}
                     onClick={
-                      isTrainerDelete ? handleConfirmDeleteTrainer : handleConfirmDeleteSchool
+                      isOrgDelete
+                        ? handleConfirmDeleteOrg
+                        : isTrainerDelete
+                        ? handleConfirmDeleteTrainer
+                        : handleConfirmDeleteSchool
                     }
                     className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-xs flex items-center justify-center space-x-1.5 cursor-pointer disabled:opacity-60"
                   >
@@ -2081,6 +2168,10 @@ export const GovernancePanel: React.FC = () => {
                         ? language === 'mr'
                           ? 'हटवत आहे...'
                           : 'Deleting...'
+                        : isOrgDelete
+                        ? language === 'mr'
+                          ? 'संस्था व सर्व डेटा हटवा'
+                          : 'Delete Org & All Data'
                         : isTrainerDelete
                         ? language === 'mr'
                           ? 'प्रशिक्षक व सर्व डेटा हटवा'

@@ -40,6 +40,14 @@ interface AppContextType {
   deleteUser: (id: string) => Promise<{ ok: boolean; error?: string }>;
   assignTrainerToSchool: (schoolId: string, trainerId: string) => void;
   deleteSchool: (schoolId: string) => Promise<{ ok: boolean; error?: string }>;
+  deleteAssessmentsByScope: (params: {
+    schoolId: string;
+    paperType: PaperType;
+    phase: 'PRE' | 'POST' | 'BOTH';
+    standard?: string;
+    division?: string;
+    financialYear?: string;
+  }) => Promise<{ ok: boolean; deletedCount: number; error?: string }>;
   financialYear: string;
   setFinancialYear: (fy: string) => void;
   availableFinancialYears: string[];
@@ -48,7 +56,7 @@ interface AppContextType {
   organizations: Organization[];
   addOrganization: (orgData: Omit<Organization, 'id' | 'createdAt' | 'isActive'>) => Organization;
   updateOrganization: (id: string, orgData: Partial<Organization>) => void;
-  deleteOrganization: (id: string) => void;
+  deleteOrganization: (id: string) => Promise<{ ok: boolean; error?: string }>;
   selectedOrgFilter: string;
   setSelectedOrgFilter: (orgCode: string) => void;
   schools: School[];
@@ -839,6 +847,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  const deleteAssessmentsByScope = async (params: {
+    schoolId: string;
+    paperType: PaperType;
+    phase: 'PRE' | 'POST' | 'BOTH';
+    standard?: string;
+    division?: string;
+    financialYear?: string;
+  }): Promise<{ ok: boolean; deletedCount: number; error?: string }> => {
+    if (currentUser.role !== 'TRUST_ADMIN') {
+      return { ok: false, deletedCount: 0, error: 'Only Trust Admin can delete paper assessments.' };
+    }
+    let deletedCount = 0;
+    if (apiService.isConnected() && !params.schoolId.startsWith('sch-')) {
+      const res = await apiService.deleteAssessmentsByScope(params);
+      if (!res.ok) return res;
+      deletedCount = res.deletedCount;
+    }
+
+    const matchingStudentIds = new Set(
+      students
+        .filter(
+          (st) =>
+            st.schoolId === params.schoolId &&
+            (!params.financialYear ||
+              params.financialYear === 'ALL' ||
+              (st.financialYear || activeWriteFY) === params.financialYear) &&
+            (!params.standard || st.standard === params.standard) &&
+            (!params.division || st.division.toUpperCase() === params.division.toUpperCase())
+        )
+        .map((st) => st.id)
+    );
+
+    setAssessmentPairs((prev) =>
+      prev
+        .map((pair) => {
+          if (pair.paperType !== params.paperType || !matchingStudentIds.has(pair.studentId)) {
+            return pair;
+          }
+          const nextPre =
+            params.phase === 'PRE' || params.phase === 'BOTH' ? undefined : pair.preTest;
+          const nextPost =
+            params.phase === 'POST' || params.phase === 'BOTH' ? undefined : pair.postTest;
+          if (!nextPre && !nextPost) return null;
+          return {
+            ...pair,
+            preTest: nextPre,
+            postTest: nextPost,
+            improvementDelta: undefined,
+            improvementPercentage: undefined,
+            status: nextPre ? 'PRE_COMPLETED' : 'PENDING_PRE',
+          };
+        })
+        .filter((p): p is StudentAssessmentPair => p !== null)
+    );
+
+    return { ok: true, deletedCount };
+  };
+
   const assignTrainerToSchool = (schoolId: string, trainerId: string) => {
     if (currentUser.role !== 'TRUST_ADMIN') return;
     const trainer = users.find((u) => u.id === trainerId);
@@ -919,14 +985,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const deleteOrganization = (id: string) => {
-    if (currentUser.role !== 'TRUST_ADMIN') return;
-    setOrganizations((prev) => prev.filter((o) => o.id !== id));
-    if (apiService.isConnected()) {
-      apiService.deleteOrganization(id).catch((err) => {
-        console.warn('Failed to delete organization in Supabase:', err);
-      });
+  const deleteOrganization = async (id: string): Promise<{ ok: boolean; error?: string }> => {
+    if (currentUser.role !== 'TRUST_ADMIN') {
+      return { ok: false, error: 'Only Trust Admin can delete organizations.' };
     }
+    const targetOrg = organizations.find((o) => o.id === id);
+    const targetCode = normalizeOrgCode(targetOrg?.code);
+    if (targetCode === 'TRST_DIRECT') {
+      return { ok: false, error: 'Cannot delete the primary TRUST Direct organization.' };
+    }
+
+    if (apiService.isConnected()) {
+      const res = await apiService.deleteOrganization(id, targetOrg?.code);
+      if (!res.ok) {
+        return { ok: false, error: res.error || 'Failed to delete organization in Supabase.' };
+      }
+    }
+
+    const orgTrainerIds = new Set<string>();
+    users.forEach((u) => {
+      if (u.role === 'TRUST_ADMIN') return;
+      const matchesOrg =
+        u.organizationId === id ||
+        (Boolean(targetCode) && normalizeOrgCode(u.organizationCode) === targetCode);
+      if (matchesOrg) {
+        orgTrainerIds.add(u.id);
+        if (u.authUserId) orgTrainerIds.add(u.authUserId);
+      }
+    });
+
+    const removedSchoolIds = new Set(
+      schools
+        .filter(
+          (s) =>
+            s.organizationId === id ||
+            (Boolean(targetCode) && normalizeOrgCode(s.organizationCode) === targetCode) ||
+            (s.assignedTrainerId && orgTrainerIds.has(s.assignedTrainerId))
+        )
+        .map((s) => s.id)
+    );
+
+    removeSchoolsFromLocalState(removedSchoolIds);
+    setUsers((prev) =>
+      prev.filter(
+        (u) =>
+          u.role === 'TRUST_ADMIN' ||
+          (!orgTrainerIds.has(u.id) && !(u.authUserId && orgTrainerIds.has(u.authUserId)))
+      )
+    );
+    setOrganizations((prev) => prev.filter((o) => o.id !== id));
+    return { ok: true };
   };
 
   const addSchool = (schoolData: Omit<School, 'id' | 'createdAt'>): School => {
@@ -1414,6 +1522,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteUser,
         assignTrainerToSchool,
         deleteSchool,
+        deleteAssessmentsByScope,
         financialYear: effectiveFinancialYear,
         setFinancialYear: handleSetFinancialYear,
         availableFinancialYears,

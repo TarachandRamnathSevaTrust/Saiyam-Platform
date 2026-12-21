@@ -2,9 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { matchesFinancialYear } from '../../lib/formatters';
 import { School, PaperType } from '@saiyam/shared';
-import { Search, X, Stamp, Eye, FileText, ChevronDown, Check } from 'lucide-react';
+import { Search, X, Stamp, Eye, FileText, ChevronDown, Check, Upload, Download, Trash2 } from 'lucide-react';
 import { BundleAuditDesk } from './BundleAuditDesk';
 import { SchoolDocsModal } from './SchoolDocsModal';
+import { BulkUploadModal } from './BulkUploadModal';
+import { DeletePaperAssessmentsModal } from './DeletePaperAssessmentsModal';
 
 interface Props {
   onNavigateToTab?: (tab: string) => void;
@@ -20,10 +22,13 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
     bundleAudits,
     schoolDocuments,
     financialYear,
+    exportToExcel,
     language,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'SCHOOLS' | 'TRAINERS' | 'STUDENTS' | 'AUDIT'>('SCHOOLS');
+  const [isBulkUploadOpen, setIsBulkUploadOpen] = useState(false);
+  const [isDeletePaperOpen, setIsDeletePaperOpen] = useState(false);
   const [auditTargetSchoolId, setAuditTargetSchoolId] = useState<string | undefined>(undefined);
   const [auditTargetStudentId, setAuditTargetStudentId] = useState<string | undefined>(undefined);
   const [docsModalSchool, setDocsModalSchool] = useState<School | null>(null);
@@ -258,10 +263,38 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
           </button>
         </div>
 
-        {/* Search & Filter Controls */}
+        {/* Search, Filter, Bulk Upload & Excel Export Controls */}
         {activeTab !== 'AUDIT' && (
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto justify-end">
-          <div className="relative w-full sm:w-64">
+          <div className="flex flex-col sm:flex-row sm:items-center flex-wrap gap-2 w-full lg:w-auto justify-end">
+          <button
+            type="button"
+            onClick={() => setIsBulkUploadOpen(true)}
+            className="inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 rounded-lg text-xs font-extrabold bg-[#233d76] hover:bg-[#1a2f5c] text-white shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5 text-[#dfaf27]" />
+            <span>{language === 'mr' ? 'बल्क अपलोड' : 'Bulk Upload'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsDeletePaperOpen(true)}
+            className="inline-flex items-center justify-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-extrabold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+            title={language === 'mr' ? 'पेपरनुसार चाचणी डेटा हटवा' : 'Delete uploaded paper data (MKMH / MMAT / ERT)'}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{language === 'mr' ? 'पेपर डेटा हटवा' : 'Delete Paper Data'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => exportToExcel(filterSchoolId !== 'ALL' ? filterSchoolId : undefined)}
+            className="inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 rounded-lg text-xs font-extrabold bg-[#dfaf27] hover:bg-[#cfa01e] text-[#233d76] shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5 text-[#233d76]" />
+            <span>{language === 'mr' ? 'एक्सेल डाउनलोड (.xlsx)' : 'Download Excel (.xlsx)'}</span>
+          </button>
+
+          <div className="relative w-full sm:w-60">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               id="supervision-search"
@@ -765,6 +798,20 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
           documents={schoolDocuments.filter((d) => d.schoolId === docsModalSchool.id)}
           language={language}
           onClose={() => setDocsModalSchool(null)}
+        />
+      )}
+
+      {isBulkUploadOpen && (
+        <BulkUploadModal
+          isOpen={isBulkUploadOpen}
+          onClose={() => setIsBulkUploadOpen(false)}
+        />
+      )}
+
+      {isDeletePaperOpen && (
+        <DeletePaperAssessmentsModal
+          isOpen={isDeletePaperOpen}
+          onClose={() => setIsDeletePaperOpen(false)}
         />
       )}
     </div>

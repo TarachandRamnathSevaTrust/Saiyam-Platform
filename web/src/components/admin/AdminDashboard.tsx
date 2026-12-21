@@ -9,7 +9,6 @@ import {
   Building2,
   BookOpen,
   TrendingUp,
-  Download,
   Filter,
   Calendar,
   Image as ImageIcon,
@@ -35,7 +34,6 @@ export const AdminDashboard: React.FC = () => {
     students,
     users,
     assessmentPairs,
-    exportToExcel,
     language,
     sessionLogs,
     organizations,
@@ -356,17 +354,6 @@ export const AdminDashboard: React.FC = () => {
             Initiative By : Tarachand Ramnath Seva Trust (TRUST), Pune
           </p>
         </div>
-
-        {/* 1-Click Clean Excel Export */}
-        <button
-          onClick={() => exportToExcel(selectedSchoolFilter !== 'ALL' ? selectedSchoolFilter : undefined)}
-          className="relative z-10 w-full sm:w-auto justify-center flex items-center space-x-2 bg-[#dfaf27] hover:bg-[#b88d18] text-[#233d76] font-extrabold px-5 py-3 rounded-xl shadow-md transition-all cursor-pointer whitespace-nowrap active:scale-95 shrink-0"
-        >
-          <Download className="w-4 h-4 text-[#233d76] stroke-[2.5]" />
-          <span className="text-xs sm:text-sm font-bold">
-            {language === 'mr' ? 'स्वयंचलित एक्सेल डाऊनलोड (.xlsx)' : 'Download Clean Excel (.xlsx)'}
-          </span>
-        </button>
       </div>
 
       {/* Organization Multi-Tenancy Switcher Bar (Fully Dynamic & TRST Managed) */}

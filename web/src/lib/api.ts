@@ -205,6 +205,52 @@ export const apiService = {
         };
       }
 
+      // 0. Try atomic TRUST_ADMIN RPC first (creates pre-confirmed user with zero emails/rate limits)
+      const { data: rpcUser, error: rpcError } = await supabase.rpc('admin_create_trainer_user', {
+        p_email: cleanEmail,
+        p_password: cleanPassword,
+        p_full_name: data.fullName.trim(),
+        p_phone: data.phone?.trim() || null,
+        p_organization_id: isValidUuid(data.organizationId) ? data.organizationId : null,
+        p_organization_code: normalizeOrgCode(data.organizationCode) || null,
+        p_financial_year: data.financialYear || getCurrentFinancialYear(),
+      });
+
+      if (!rpcError && rpcUser) {
+        const u = rpcUser as Record<string, unknown>;
+        return {
+          user: {
+            id: String(u.id),
+            authUserId: String(u.auth_user_id || u.id),
+            fullName: String(u.full_name || data.fullName.trim()),
+            email: String(u.email || cleanEmail),
+            role: 'FIELD_TRAINER',
+            phone: u.phone ? String(u.phone) : data.phone?.trim() || undefined,
+            organizationId: u.organization_id ? String(u.organization_id) : data.organizationId,
+            organizationCode: u.organization_code
+              ? normalizeOrgCode(String(u.organization_code))
+              : normalizeOrgCode(data.organizationCode) || undefined,
+            financialYear: u.financial_year
+              ? String(u.financial_year)
+              : data.financialYear || getCurrentFinancialYear(),
+            isActive: true,
+            createdAt: new Date().toISOString().split('T')[0],
+          },
+          error: null,
+        };
+      }
+
+      if (rpcError) {
+        const msg = rpcError.message || '';
+        const isMissingRpc =
+          rpcError.code === 'PGRST202' ||
+          msg.toLowerCase().includes('could not find the function') ||
+          msg.toLowerCase().includes('does not exist');
+        if (!isMissingRpc) {
+          return { user: null, error: msg };
+        }
+      }
+
       // Use isolated auth client without session persistence so the active
       // admin session in localStorage is not hijacked or replaced.
       const authClient = createIsolatedAuthClient() || supabase;
@@ -587,15 +633,95 @@ export const apiService = {
     }
   },
 
-  async deleteOrganization(id: string): Promise<boolean> {
-    if (!supabase) return false;
+  async deleteOrganization(
+    id: string,
+    orgCode?: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!supabase) return { ok: false, error: 'Supabase client not initialized' };
     try {
-      const { error } = await supabase.from('organizations').delete().eq('id', id);
-      if (error) throw error;
-      return true;
-    } catch (err) {
+      if (!isValidUuid(id)) {
+        return { ok: false, error: 'Invalid organization ID.' };
+      }
+
+      // 1. Prefer atomic SECURITY DEFINER RPC when migration is applied
+      const { error: rpcError } = await supabase.rpc('admin_delete_organization_and_data', {
+        p_org_id: id,
+      });
+      if (!rpcError) {
+        return { ok: true };
+      }
+
+      // 2. Fallback: cascade delete schools, clear refs, delete non-admin profiles, then delete org
+      let resolvedCode = orgCode ? normalizeOrgCode(orgCode) : '';
+      if (!resolvedCode) {
+        const { data: orgRow } = await supabase
+          .from('organizations')
+          .select('code')
+          .eq('id', id)
+          .maybeSingle();
+        resolvedCode = orgRow?.code ? normalizeOrgCode(orgRow.code) : '';
+      }
+
+      if (resolvedCode === 'TRST_DIRECT') {
+        return { ok: false, error: 'Cannot delete primary in-house organization (TRST_DIRECT).' };
+      }
+
+      // Find all non-admin profiles linked to this organization
+      const orgFilter = resolvedCode
+        ? `organization_id.eq.${id},organization_code.eq.${resolvedCode}`
+        : `organization_id.eq.${id}`;
+      const { data: orgProfiles } = await supabase
+        .from('profiles')
+        .select('id, auth_user_id, role')
+        .or(orgFilter);
+
+      const nonAdminProfileIds = Array.from(
+        new Set(
+          (orgProfiles || [])
+            .filter((p) => p.role !== 'TRUST_ADMIN')
+            .flatMap((p) => [p.id, p.auth_user_id])
+            .filter((v): v is string => Boolean(v && isValidUuid(v)))
+        )
+      );
+
+      // Delete all schools linked to this organization (cascades students, assessments, sessions, media, docs, audits)
+      const schoolFilter =
+        nonAdminProfileIds.length > 0
+          ? `${orgFilter},assigned_trainer_id.in.(${nonAdminProfileIds.join(',')})`
+          : orgFilter;
+      const { error: schoolsErr } = await supabase.from('schools').delete().or(schoolFilter);
+      if (schoolsErr) throw schoolsErr;
+
+      // Clear residual creator/audit references before deleting profiles
+      if (nonAdminProfileIds.length > 0) {
+        await Promise.all([
+          supabase.from('schools').update({ created_by: null }).in('created_by', nonAdminProfileIds),
+          supabase.from('students').update({ created_by: null }).in('created_by', nonAdminProfileIds),
+          supabase.from('assessments').update({ recorded_by: null }).in('recorded_by', nonAdminProfileIds),
+          supabase.from('session_logs').update({ conducted_by: null }).in('conducted_by', nonAdminProfileIds),
+          supabase.from('school_documents').update({ uploaded_by: null }).in('uploaded_by', nonAdminProfileIds),
+        ]);
+
+        const { error: profErr } = await supabase
+          .from('profiles')
+          .delete()
+          .neq('role', 'TRUST_ADMIN')
+          .or(orgFilter);
+        if (profErr) throw profErr;
+      }
+
+      // Clear coordinator reference and delete the organization
+      await supabase.from('organizations').update({ coordinator_user_id: null }).eq('id', id);
+      const { error: orgErr } = await supabase.from('organizations').delete().eq('id', id);
+      if (orgErr) throw orgErr;
+
+      return { ok: true };
+    } catch (err: any) {
       console.warn('Supabase delete organization error:', err);
-      return false;
+      return {
+        ok: false,
+        error: err?.message || 'Failed to delete organization and its data from Supabase.',
+      };
     }
   },
 
@@ -1138,6 +1264,60 @@ export const apiService = {
     } catch (err) {
       console.warn('Supabase save assessment error:', err);
       return null;
+    }
+  },
+
+  async deleteAssessmentsByScope(params: {
+    schoolId: string;
+    paperType: PaperType;
+    phase: 'PRE' | 'POST' | 'BOTH';
+    standard?: string;
+    division?: string;
+    financialYear?: string;
+  }): Promise<{ ok: boolean; deletedCount: number; error?: string }> {
+    if (!supabase) return { ok: false, deletedCount: 0, error: 'Supabase not connected.' };
+    try {
+      let studentQuery = supabase
+        .from('students')
+        .select('id')
+        .eq('school_id', params.schoolId);
+      if (params.financialYear && params.financialYear !== 'ALL') {
+        studentQuery = studentQuery.eq('financial_year', params.financialYear);
+      }
+      if (params.standard) {
+        studentQuery = studentQuery.eq('standard', params.standard);
+      }
+      if (params.division) {
+        studentQuery = studentQuery.eq('division', params.division);
+      }
+
+      const { data: studentRows, error: studentErr } = await studentQuery;
+      if (studentErr) throw studentErr;
+
+      const studentIds = (studentRows || []).map((r: { id: string }) => r.id);
+      if (studentIds.length === 0) {
+        return { ok: true, deletedCount: 0 };
+      }
+
+      let deleteQuery = supabase
+        .from('assessments')
+        .delete()
+        .in('student_id', studentIds)
+        .eq('paper_type', params.paperType)
+        .select('id');
+
+      if (params.phase !== 'BOTH') {
+        deleteQuery = deleteQuery.eq('phase', params.phase);
+      }
+
+      const { data: deletedRows, error: deleteErr } = await deleteQuery;
+      if (deleteErr) throw deleteErr;
+
+      return { ok: true, deletedCount: (deletedRows || []).length };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete paper assessments.';
+      console.warn('Supabase deleteAssessmentsByScope error:', err);
+      return { ok: false, deletedCount: 0, error: msg };
     }
   },
 

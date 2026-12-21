@@ -13,6 +13,7 @@ import {
   UserPlus,
   CheckCircle2,
   RefreshCw,
+  AlertTriangle,
 } from 'lucide-react';
 import { Organization } from '@saiyam/shared';
 import { formatOrgName, generateOrgCode } from '../../lib/formatters';
@@ -39,6 +40,27 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
 
   const [isAdding, setIsAdding] = useState(false);
   const [editingOrgId, setEditingOrgId] = useState<string | null>(null);
+  const [pendingDeleteOrg, setPendingDeleteOrg] = useState<Organization | null>(null);
+  const [isDeletingOrg, setIsDeletingOrg] = useState(false);
+  const [deleteOrgError, setDeleteOrgError] = useState<string | null>(null);
+
+  const handleConfirmDeleteOrg = async () => {
+    if (!pendingDeleteOrg || isDeletingOrg) return;
+    setIsDeletingOrg(true);
+    setDeleteOrgError(null);
+    const res = await deleteOrganization(pendingDeleteOrg.id);
+    setIsDeletingOrg(false);
+    if (!res.ok) {
+      setDeleteOrgError(
+        res.error ||
+          (language === 'mr'
+            ? 'संस्था आणि संबंधित डेटा हटवताना त्रुटी आली.'
+            : 'Failed to delete organization and associated data.')
+      );
+      return;
+    }
+    setPendingDeleteOrg(null);
+  };
 
   // Organization fields
   const [name, setName] = useState('');
@@ -716,9 +738,8 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
                       {org.code !== 'TRST_DIRECT' && (
                         <button
                           onClick={() => {
-                            if (confirm(language === 'mr' ? `खात्री करा: ${org.nameMr} संस्था काढून टाकायची आहे का?` : `Are you sure you want to delete ${org.nameMr}?`)) {
-                              deleteOrganization(org.id);
-                            }
+                            setDeleteOrgError(null);
+                            setPendingDeleteOrg(org);
                           }}
                           className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
                           title={language === 'mr' ? 'संस्था हटवा' : 'Delete'}
@@ -803,6 +824,101 @@ export const OrganizationManagementModal: React.FC<Props> = ({ isOpen, onClose }
             {language === 'mr' ? 'बंद करा' : 'Close'}
           </button>
         </div>
+
+        {pendingDeleteOrg && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-rose-200 overflow-hidden animate-fadeIn">
+              <div className="bg-rose-600 px-5 py-4 text-white flex items-center justify-between">
+                <div className="flex items-center space-x-2.5">
+                  <AlertTriangle className="w-5 h-5 text-amber-200 shrink-0" />
+                  <h3 className="font-bold text-base">
+                    {language === 'mr'
+                      ? 'कायमस्वरूपी डेटा हटवण्याची चेतावणी'
+                      : 'Permanent Cascade Delete Warning'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={isDeletingOrg}
+                  onClick={() => {
+                    setPendingDeleteOrg(null);
+                    setDeleteOrgError(null);
+                  }}
+                  className="text-rose-100 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <p className="text-sm text-slate-700 leading-relaxed">
+                  {language === 'mr' ? (
+                    <>
+                      संस्था{' '}
+                      <strong className="text-slate-900">
+                        {pendingDeleteOrg.nameMr}
+                      </strong>{' '}
+                      हटवल्यास तिच्याशी संबंधित{' '}
+                      <strong className="text-rose-700">
+                        सर्व Field Trainers, शाळा, विद्यार्थी, पूर्व/उत्तर चाचण्या, सत्र नोंदी, फोटो व कागदपत्रे
+                      </strong>{' '}
+                      डेटाबेसमधून कायमची हटवली जातील. ही कृती पूर्ववत करता येणार नाही.
+                    </>
+                  ) : (
+                    <>
+                      Deleting organization{' '}
+                      <strong className="text-slate-900">
+                        {pendingDeleteOrg.nameMr}
+                      </strong>{' '}
+                      will{' '}
+                      <strong className="text-rose-700">
+                        permanently delete all related Field Trainers, Schools, Students, Pre/Post assessments, session logs, photos, and documents
+                      </strong>{' '}
+                      linked to it. This cannot be undone.
+                    </>
+                  )}
+                </p>
+
+                {deleteOrgError && (
+                  <div className="bg-rose-50 border border-rose-300 text-rose-800 rounded-xl p-3 text-xs font-bold">
+                    {deleteOrgError}
+                  </div>
+                )}
+
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    disabled={isDeletingOrg}
+                    onClick={() => {
+                      setPendingDeleteOrg(null);
+                      setDeleteOrgError(null);
+                    }}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                  >
+                    {language === 'mr' ? 'रद्द करा' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeletingOrg}
+                    onClick={handleConfirmDeleteOrg}
+                    className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-xs flex items-center justify-center space-x-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      {isDeletingOrg
+                        ? language === 'mr'
+                          ? 'हटवत आहे...'
+                          : 'Deleting...'
+                        : language === 'mr'
+                        ? 'संस्था व सर्व डेटा हटवा'
+                        : 'Delete Org & All Data'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
