@@ -67,18 +67,38 @@ export const App: React.FC = () => {
   const isFieldTrainer = currentUser?.role === 'FIELD_TRAINER' || currentUser?.role === 'HEAD_TRAINER';
   const isUnassignedRole = !currentUser?.role;
 
-  // Navigation tab
-  const [activeTab, setActiveTab] = useState<string>(
-    isTrustAdmin ? 'DASHBOARD' : isOrgCoordinator ? 'NGO_PORTAL' : 'SCHOOLS'
-  );
+  // Navigation tab (persisted across page refresh via sessionStorage)
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    const defaultTab = isTrustAdmin ? 'DASHBOARD' : isOrgCoordinator ? 'NGO_PORTAL' : 'SCHOOLS';
+    try {
+      const saved = sessionStorage.getItem('saiyam_active_tab_v1');
+      if (saved) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return defaultTab;
+  });
 
   const prevUserIdRef = useRef<string | null>(currentUser?.id || null);
   const prevLoggedInRef = useRef<boolean>(isLoggedIn);
 
+  useEffect(() => {
+    try {
+      if (isLoggedIn) {
+        sessionStorage.setItem('saiyam_active_tab_v1', activeTab);
+      } else {
+        sessionStorage.removeItem('saiyam_active_tab_v1');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab, isLoggedIn]);
+
   // Sync activeTab when role changes, user logs in, or user switches
   useEffect(() => {
     const justLoggedIn = isLoggedIn && !prevLoggedInRef.current;
-    const userSwitched = currentUser?.id !== prevUserIdRef.current;
+    const prevId = prevUserIdRef.current;
+    const userSwitched = Boolean(prevId && currentUser?.id && currentUser.id !== prevId);
     prevLoggedInRef.current = isLoggedIn;
     prevUserIdRef.current = currentUser?.id || null;
 

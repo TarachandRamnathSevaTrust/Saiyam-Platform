@@ -2,11 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { matchesFinancialYear } from '../../lib/formatters';
 import { School, PaperType } from '@saiyam/shared';
-import { Search, X, Stamp, Eye, FileText, ChevronDown, Check, Upload, Download, Trash2 } from 'lucide-react';
+import { Search, X, Stamp, Eye, FileText, ChevronDown, Check, Upload, Download } from 'lucide-react';
 import { BundleAuditDesk } from './BundleAuditDesk';
 import { SchoolDocsModal } from './SchoolDocsModal';
 import { BulkUploadModal } from './BulkUploadModal';
-import { DeletePaperAssessmentsModal } from './DeletePaperAssessmentsModal';
 
 interface Props {
   onNavigateToTab?: (tab: string) => void;
@@ -28,7 +27,6 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
 
   const [activeTab, setActiveTab] = useState<'SCHOOLS' | 'TRAINERS' | 'STUDENTS' | 'AUDIT'>('SCHOOLS');
   const [isBulkUploadOpen, setIsBulkUploadOpen] = useState(false);
-  const [isDeletePaperOpen, setIsDeletePaperOpen] = useState(false);
   const [auditTargetSchoolId, setAuditTargetSchoolId] = useState<string | undefined>(undefined);
   const [auditTargetStudentId, setAuditTargetStudentId] = useState<string | undefined>(undefined);
   const [docsModalSchool, setDocsModalSchool] = useState<School | null>(null);
@@ -273,16 +271,6 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
           >
             <Upload className="w-3.5 h-3.5 text-[#dfaf27]" />
             <span>{language === 'mr' ? 'बल्क अपलोड' : 'Bulk Upload'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsDeletePaperOpen(true)}
-            className="inline-flex items-center justify-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-extrabold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
-            title={language === 'mr' ? 'पेपरनुसार चाचणी डेटा हटवा' : 'Delete uploaded paper data (MKMH / MMAT / ERT)'}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>{language === 'mr' ? 'पेपर डेटा हटवा' : 'Delete Paper Data'}</span>
           </button>
 
           <button
@@ -805,13 +793,6 @@ export const AdminSupervisionTables: React.FC<Props> = () => {
         <BulkUploadModal
           isOpen={isBulkUploadOpen}
           onClose={() => setIsBulkUploadOpen(false)}
-        />
-      )}
-
-      {isDeletePaperOpen && (
-        <DeletePaperAssessmentsModal
-          isOpen={isDeletePaperOpen}
-          onClose={() => setIsDeletePaperOpen(false)}
         />
       )}
     </div>

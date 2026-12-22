@@ -97,13 +97,15 @@ export const AdminDashboard: React.FC = () => {
   // Top 4 KPI Scorecard values controlled by Implementing Organization + Financial Year
   const kpiSchoolsCount = orgSchools.length;
   const kpiTrainersCount = orgTrainers.length;
-  const kpiSessionsCount = useMemo(
-    () =>
-      sessionLogs.filter(
-        (l) => matchesFinancialYear(l.financialYear, financialYear) && orgSchoolIds.has(l.schoolId)
-      ).length,
-    [sessionLogs, financialYear, orgSchoolIds]
-  );
+  const kpiClassesCount = useMemo(() => {
+    const classSet = new Set<string>();
+    students.forEach((st) => {
+      if (matchesFinancialYear(st.financialYear, financialYear) && orgSchoolIds.has(st.schoolId)) {
+        classSet.add(`${st.schoolId}::${st.standard.trim()}::${st.division.trim().toUpperCase()}`);
+      }
+    });
+    return classSet.size;
+  }, [students, financialYear, orgSchoolIds]);
   const kpiStudentsCount = useMemo(
     () =>
       students.filter(
@@ -403,9 +405,20 @@ export const AdminDashboard: React.FC = () => {
           (l) => l.schoolId === sch.id && matchesFinancialYear(l.financialYear, financialYear)
         ).length;
 
+        const classesList = Array.from(
+          new Set(
+            schStudents.map(
+              (st) => `${st.standard.trim()}-${st.division.trim().toUpperCase()}`
+            )
+          )
+        )
+          .sort()
+          .join(', ');
+
         return {
           school: sch,
           trainerName: trainerObj?.fullName || sch.assignedTrainerName || 'Unassigned',
+          classesList: classesList || '—',
           studentCount: schStudents.length,
           sessionsDone,
           mkmhDelta,
@@ -612,22 +625,22 @@ export const AdminDashboard: React.FC = () => {
           </p>
         </div>
 
-        {/* Sessions Conducted */}
+        {/* Classes Covered */}
         <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs hover:border-[#dfaf27] transition-all">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-bold text-slate-600 uppercase tracking-wider truncate">
-              {language === 'mr' ? 'पूर्ण सत्रे' : 'Sessions Logged'}
+              {language === 'mr' ? 'एकूण वर्ग' : 'Classes Covered'}
             </span>
             <div className="w-8 h-8 rounded-xl bg-[#233d76]/10 text-[#233d76] flex items-center justify-center shrink-0">
               <BookOpen className="w-4 h-4 text-[#233d76]" />
             </div>
           </div>
           <div className="mt-2.5 flex items-baseline space-x-2">
-            <span className="text-3xl font-black text-[#233d76]">{kpiSessionsCount}</span>
-            <span className="text-sm text-slate-600 font-medium">{language === 'mr' ? 'पूर्ण' : 'completed'}</span>
+            <span className="text-3xl font-black text-[#233d76]">{kpiClassesCount}</span>
+            <span className="text-sm text-slate-600 font-medium">{language === 'mr' ? 'वर्ग' : 'classes'}</span>
           </div>
           <p className="text-sm text-slate-500 mt-1.5 truncate">
-            {language === 'mr' ? 'वर्गनिहाय पूर्ण सत्रे' : 'Class-wise sessions completed'}
+            {language === 'mr' ? 'इयत्ता व तुकड्या' : 'Standards & divisions'}
           </p>
         </div>
 
@@ -1050,6 +1063,9 @@ export const AdminDashboard: React.FC = () => {
                         <th className="py-2.5 px-2.5 font-bold">
                           {language === 'mr' ? 'प्रशिक्षक' : 'Trainer'}
                         </th>
+                        <th className="py-2.5 px-2.5 font-bold">
+                          {language === 'mr' ? 'वर्ग' : 'Classes'}
+                        </th>
                         <th className="py-2.5 px-2.5 font-bold text-center">
                           {language === 'mr' ? 'विद्यार्थी' : 'Youth'}
                         </th>
@@ -1096,6 +1112,9 @@ export const AdminDashboard: React.FC = () => {
                             </td>
                             <td className="py-2.5 px-2.5 text-slate-600 font-medium">
                               {row.trainerName}
+                            </td>
+                            <td className="py-2.5 px-2.5 font-bold text-[#233d76] whitespace-nowrap">
+                              {row.classesList}
                             </td>
                             <td className="py-2.5 px-2.5 text-center font-bold text-slate-700">
                               {row.studentCount}
