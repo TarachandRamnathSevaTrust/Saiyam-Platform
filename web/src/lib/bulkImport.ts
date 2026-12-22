@@ -297,7 +297,7 @@ export async function executeBulkImport(params: {
     }
   }
 
-  // 3. Students & Pre/Post Assessments
+  // 3. Students & Pre/Post Assessments (Batched for 10x+ speed)
   const studentByKey = new Map<string, Student>();
   const makeStudentKey = (schoolId: string, std: string, div: string, bundleNo: number) =>
     `${schoolId}::${financialYear}::${std.trim()}::${div.trim().toUpperCase()}::${bundleNo}`;
@@ -311,9 +311,17 @@ export async function executeBulkImport(params: {
       );
     });
 
+  // 3a. Ensure schools for all student rows & collect unique students to upsert
+  onProgress?.(`Preparing ${parsed.students.length} student & test rows...`);
+  const resolvedStudentRows: Array<{
+    row: (typeof parsed.students)[number];
+    school: School;
+    sKey: string;
+  }> = [];
+  const studentsToCreateMap = new Map<string, Omit<Student, 'id' | 'createdAt'>>();
+
   for (let i = 0; i < parsed.students.length; i++) {
     const row = parsed.students[i];
-    onProgress?.(`Importing students & Pre/Post tests (${i + 1}/${parsed.students.length})...`);
     const school = await ensureSchool({
       name: row.schoolName,
       village: row.village,
@@ -325,11 +333,12 @@ export async function executeBulkImport(params: {
     if (!school) continue;
 
     const sKey = makeStudentKey(school.id, row.standard, row.division, row.bundleSequenceNo);
-    let student = studentByKey.get(sKey);
-    if (student) {
+    resolvedStudentRows.push({ row, school, sKey });
+
+    if (studentByKey.has(sKey)) {
       summary.studentsMatched += 1;
-    } else {
-      const createdStudent = await apiService.createStudent({
+    } else if (!studentsToCreateMap.has(sKey)) {
+      studentsToCreateMap.set(sKey, {
         schoolId: school.id,
         financialYear,
         bundleSequenceNo: row.bundleSequenceNo,
@@ -338,52 +347,83 @@ export async function executeBulkImport(params: {
         standard: row.standard,
         division: row.division,
       });
-      if (!createdStudent) {
-        summary.failedRows.push(
-          `Students_PrePost row ${row.rowNumber}: failed to create student "${row.fullName}".`
-        );
-        continue;
-      }
-      student = createdStudent;
-      studentByKey.set(sKey, student);
+    }
+  }
+
+  // 3b. Batch upsert all new students in chunks of 100
+  const studentsToUpsert = Array.from(studentsToCreateMap.values());
+  if (studentsToUpsert.length > 0) {
+    onProgress?.(`Saving ${studentsToUpsert.length} students in fast batch...`);
+    const createdStudents = await apiService.bulkUpsertStudents(studentsToUpsert);
+    for (const created of createdStudents) {
+      const key = makeStudentKey(
+        created.schoolId,
+        created.standard,
+        created.division,
+        created.bundleSequenceNo
+      );
+      studentByKey.set(key, created);
       summary.studentsCreated += 1;
+    }
+  }
+
+  // 3c. Grade & batch-save all Pre/Post assessments in chunks of 100
+  const assessmentBatch: Parameters<typeof apiService.bulkSaveAssessments>[0] = [];
+  const assessmentKeySet = new Set<string>();
+
+  for (const { row, sKey } of resolvedStudentRows) {
+    const student = studentByKey.get(sKey);
+    if (!student) {
+      summary.failedRows.push(
+        `Students_PrePost row ${row.rowNumber}: could not resolve student "${row.fullName}".`
+      );
+      continue;
     }
 
     const trainer = resolveTrainer(row.trainerEmail);
     for (const item of row.assessments) {
       if (item.pre) {
-        const gradedPre = gradeParsedAssessment(item.paperType, item.pre, questions);
-        const preId = await apiService.saveAssessment(
-          student.id,
-          item.paperType,
-          'PRE',
-          { ...gradedPre.scoreData, recordedBy: trainer.id },
-          gradedPre.responses
-        );
-        if (preId) summary.assessmentsSaved += 1;
-        else {
-          summary.failedRows.push(
-            `Students_PrePost row ${row.rowNumber}: failed to save PRE ${item.paperType} for "${row.fullName}".`
-          );
+        const dedupeKey = `${student.id}::${item.paperType}::PRE`;
+        if (!assessmentKeySet.has(dedupeKey)) {
+          assessmentKeySet.add(dedupeKey);
+          const gradedPre = gradeParsedAssessment(item.paperType, item.pre, questions);
+          assessmentBatch.push({
+            studentId: student.id,
+            paperType: item.paperType,
+            phase: 'PRE',
+            ...gradedPre.scoreData,
+            recordedBy: trainer.id,
+            responses: gradedPre.responses,
+          });
         }
       }
 
       if (item.post) {
-        const gradedPost = gradeParsedAssessment(item.paperType, item.post, questions);
-        const postId = await apiService.saveAssessment(
-          student.id,
-          item.paperType,
-          'POST',
-          { ...gradedPost.scoreData, recordedBy: trainer.id },
-          gradedPost.responses
-        );
-        if (postId) summary.assessmentsSaved += 1;
-        else {
-          summary.failedRows.push(
-            `Students_PrePost row ${row.rowNumber}: failed to save POST ${item.paperType} for "${row.fullName}".`
-          );
+        const dedupeKey = `${student.id}::${item.paperType}::POST`;
+        if (!assessmentKeySet.has(dedupeKey)) {
+          assessmentKeySet.add(dedupeKey);
+          const gradedPost = gradeParsedAssessment(item.paperType, item.post, questions);
+          assessmentBatch.push({
+            studentId: student.id,
+            paperType: item.paperType,
+            phase: 'POST',
+            ...gradedPost.scoreData,
+            recordedBy: trainer.id,
+            responses: gradedPost.responses,
+          });
         }
       }
+    }
+  }
+
+  if (assessmentBatch.length > 0) {
+    onProgress?.(`Saving ${assessmentBatch.length} Pre/Post assessments in fast batch...`);
+    const batchRes = await apiService.bulkSaveAssessments(assessmentBatch);
+    summary.assessmentsSaved += batchRes.savedCount;
+    if (batchRes.failedCount > 0) {
+      summary.failedRows.push(
+        `${batchRes.failedCount} assessment(s) failed to save during batch upsert.`
+      );
     }
   }
 

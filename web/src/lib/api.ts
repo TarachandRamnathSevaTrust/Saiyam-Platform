@@ -1321,6 +1321,163 @@ export const apiService = {
     }
   },
 
+  async bulkUpsertStudents(
+    studentsToUpsert: Array<Omit<Student, 'id' | 'createdAt'>>
+  ): Promise<Student[]> {
+    if (!supabase || studentsToUpsert.length === 0) return [];
+    const results: Student[] = [];
+    const CHUNK_SIZE = 100;
+
+    for (let i = 0; i < studentsToUpsert.length; i += CHUNK_SIZE) {
+      const chunk = studentsToUpsert.slice(i, i + CHUNK_SIZE);
+      const payload = chunk.map((st) => ({
+        school_id: st.schoolId,
+        financial_year: st.financialYear || getCurrentFinancialYear(),
+        bundle_sequence_no: st.bundleSequenceNo,
+        full_name: st.fullName,
+        gender: st.gender,
+        standard: st.standard,
+        division: st.division,
+      }));
+
+      const { data, error } = await supabase
+        .from('students')
+        .upsert(payload, {
+          onConflict: 'school_id,financial_year,standard,division,bundle_sequence_no',
+        })
+        .select();
+
+      if (error) {
+        console.warn('Supabase bulkUpsertStudents chunk error:', error);
+        continue;
+      }
+
+      for (const row of data || []) {
+        results.push({
+          id: row.id,
+          schoolId: row.school_id,
+          financialYear: row.financial_year || getCurrentFinancialYear(),
+          bundleSequenceNo: row.bundle_sequence_no,
+          fullName: row.full_name,
+          gender: row.gender,
+          standard: row.standard,
+          division: row.division,
+          createdAt: row.created_at,
+        });
+      }
+    }
+    return results;
+  },
+
+  async bulkSaveAssessments(
+    items: Array<{
+      studentId: string;
+      paperType: PaperType;
+      phase: 'PRE' | 'POST';
+      totalQuestions: number;
+      answeredCount: number;
+      correctCount: number;
+      scorePercentage: number;
+      recordedBy?: string;
+      responses: Array<{
+        questionId: string;
+        selectedOptionCode?: string;
+        isCorrect?: boolean;
+        pointsAwarded?: number;
+      }>;
+    }>
+  ): Promise<{ savedCount: number; failedCount: number }> {
+    if (!supabase || items.length === 0) return { savedCount: 0, failedCount: items.length };
+
+    const validItems = items.filter((item) => isValidUuid(item.studentId));
+    let savedCount = 0;
+    let failedCount = items.length - validItems.length;
+    const ASSESSMENT_CHUNK = 100;
+    const nowIso = new Date().toISOString();
+
+    for (let i = 0; i < validItems.length; i += ASSESSMENT_CHUNK) {
+      const chunk = validItems.slice(i, i + ASSESSMENT_CHUNK);
+      const assessmentPayload = chunk.map((item) => ({
+        student_id: item.studentId,
+        paper_type: item.paperType,
+        phase: item.phase,
+        total_questions: item.totalQuestions,
+        answered_count: item.answeredCount,
+        correct_count: item.correctCount,
+        score_percentage: item.scorePercentage,
+        completed_at: nowIso,
+        recorded_by: isValidUuid(item.recordedBy) ? item.recordedBy : null,
+        updated_at: nowIso,
+      }));
+
+      const { data: upsertedAssessments, error: assessErr } = await supabase
+        .from('assessments')
+        .upsert(assessmentPayload, {
+          onConflict: 'student_id,paper_type,phase',
+        })
+        .select('id, student_id, paper_type, phase');
+
+      if (assessErr || !upsertedAssessments) {
+        console.warn('Supabase bulkSaveAssessments chunk error:', assessErr);
+        failedCount += chunk.length;
+        continue;
+      }
+
+      savedCount += upsertedAssessments.length;
+
+      const assessmentIdByKey = new Map<string, string>();
+      for (const row of upsertedAssessments) {
+        assessmentIdByKey.set(`${row.student_id}::${row.paper_type}::${row.phase}`, row.id);
+      }
+
+      const assessmentIds = upsertedAssessments.map((r: { id: string }) => r.id);
+      if (assessmentIds.length > 0) {
+        await supabase
+          .from('assessment_responses')
+          .delete()
+          .in('assessment_id', assessmentIds);
+      }
+
+      const allResponses: Array<{
+        assessment_id: string;
+        question_id: string;
+        selected_option: string | null;
+        is_correct: boolean | null;
+        points_awarded: number;
+      }> = [];
+
+      for (const item of chunk) {
+        const assessmentId = assessmentIdByKey.get(
+          `${item.studentId}::${item.paperType}::${item.phase}`
+        );
+        if (!assessmentId) continue;
+        for (const r of item.responses) {
+          if (!isValidUuid(r.questionId)) continue;
+          allResponses.push({
+            assessment_id: assessmentId,
+            question_id: r.questionId,
+            selected_option: r.selectedOptionCode || null,
+            is_correct: r.isCorrect ?? null,
+            points_awarded: r.pointsAwarded ?? 0,
+          });
+        }
+      }
+
+      const RESP_CHUNK = 500;
+      for (let j = 0; j < allResponses.length; j += RESP_CHUNK) {
+        const respChunk = allResponses.slice(j, j + RESP_CHUNK);
+        const { error: respErr } = await supabase
+          .from('assessment_responses')
+          .insert(respChunk);
+        if (respErr) {
+          console.warn('Supabase bulk assessment_responses insert error:', respErr);
+        }
+      }
+    }
+
+    return { savedCount, failedCount };
+  },
+
   async getAllAssessmentsWithResponses(): Promise<
     Array<{
       id: string;
