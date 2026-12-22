@@ -24,6 +24,25 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onNavigateTab }) => {
   const [openFyMenu, setOpenFyMenu] = useState<'DESKTOP' | 'MOBILE' | null>(null);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
 
+  const [rootFontPx, setRootFontPx] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('saiyam_root_font_px'));
+      if (Number.isFinite(saved) && saved >= 14 && saved <= 20) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 16;
+  });
+
+  useEffect(() => {
+    document.documentElement.style.fontSize = `${rootFontPx}px`;
+    try {
+      localStorage.setItem('saiyam_root_font_px', String(rootFontPx));
+    } catch {
+      // ignore storage errors
+    }
+  }, [rootFontPx]);
+
   useEffect(() => {
     if (!isMobileMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
@@ -109,7 +128,49 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onNavigateTab }) => {
           </div>
 
           {/* Right Controls */}
-          <div className="flex items-center space-x-1.5 sm:space-x-3">
+          <div className="flex items-center space-x-1.5 sm:space-x-2.5">
+            {/* Accessibility Font Size Controls (A- / A / A+) */}
+            <div
+              className="flex items-center rounded-lg border border-[#3b5998] bg-[#1a2d57] p-0.5 shadow-2xs"
+              role="group"
+              aria-label={language === 'mr' ? 'फॉन्ट आकार नियंत्रित करा' : 'Adjust font size'}
+            >
+              <button
+                type="button"
+                disabled={rootFontPx <= 14}
+                onClick={() => setRootFontPx((prev) => Math.max(14, prev - 1))}
+                className="px-2 py-1 rounded-md text-[11px] font-bold text-[#f0da9a] hover:text-white hover:bg-white/10 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-all"
+                title={language === 'mr' ? 'फॉन्ट लहान करा (A-)' : 'Decrease font size (A-)'}
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                onClick={() => setRootFontPx(16)}
+                className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                  rootFontPx === 16
+                    ? 'bg-[#dfaf27] text-[#233d76] font-black shadow-xs'
+                    : 'text-[#f0da9a] hover:text-white hover:bg-white/10'
+                }`}
+                title={language === 'mr' ? 'सामान्य फॉन्ट आकार (A)' : 'Reset font size (A)'}
+              >
+                A
+              </button>
+              <button
+                type="button"
+                disabled={rootFontPx >= 20}
+                onClick={() => setRootFontPx((prev) => Math.min(20, prev + 1))}
+                className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  rootFontPx > 16
+                    ? 'bg-[#dfaf27] text-[#233d76] font-black shadow-xs'
+                    : 'text-[#f0da9a] hover:text-white hover:bg-white/10'
+                }`}
+                title={language === 'mr' ? 'फॉन्ट मोठा करा (A+)' : 'Increase font size (A+)'}
+              >
+                A+
+              </button>
+            </div>
+
             {/* Language Switcher: Explicit Two-Pill Segmented Control (Zero Ambiguity) */}
             <div className="flex items-center rounded-lg border border-[#3b5998] bg-[#1a2d57] p-0.5 shadow-2xs">
               <button

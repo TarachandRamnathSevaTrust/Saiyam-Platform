@@ -567,85 +567,85 @@ export const AdminDashboard: React.FC = () => {
       </div>
 
       {/* 4 Primary KPI Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Field Trainers */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#dfaf27] transition-all">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs hover:border-[#dfaf27] transition-all">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider truncate">
               {language === 'mr' ? 'क्षेत्र प्रशिक्षक' : 'Field Trainers'}
             </span>
-            <div className="w-9 h-9 rounded-xl bg-[#233d76]/10 text-[#233d76] flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-xl bg-[#233d76]/10 text-[#233d76] flex items-center justify-center shrink-0">
               <Users className="w-4 h-4 text-[#233d76]" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline space-x-2">
+          <div className="mt-2.5 flex items-baseline space-x-2">
             <span className="text-3xl font-black text-[#233d76]">{kpiTrainersCount}</span>
             <span className="text-sm text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-sm">
               {language === 'mr' ? 'सक्रिय' : 'Active'}
             </span>
           </div>
-          <p className="text-[13px] text-slate-500 mt-1">
+          <p className="text-sm text-slate-500 mt-1.5 truncate">
             {activeOrg
               ? `${activeOrg.code} • ${language === 'mr' ? 'नियुक्त प्रशिक्षक' : 'Assigned trainers'}`
               : language === 'mr'
-              ? 'शाळांमध्ये प्रत्यक्ष कार्यरत'
+              ? 'शाळांमध्ये कार्यरत'
               : 'On-ground field trainers'}
           </p>
         </div>
 
         {/* Schools Registered */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#dfaf27] transition-all">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs hover:border-[#dfaf27] transition-all">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider truncate">
               {language === 'mr' ? 'नोंदणीकृत शाळा' : 'Schools Registered'}
             </span>
-            <div className="w-9 h-9 rounded-xl bg-[#dfaf27]/20 text-[#233d76] flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-xl bg-[#dfaf27]/20 text-[#233d76] flex items-center justify-center shrink-0">
               <Building2 className="w-4 h-4 text-[#233d76]" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline space-x-2">
+          <div className="mt-2.5 flex items-baseline space-x-2">
             <span className="text-3xl font-black text-[#233d76]">{kpiSchoolsCount}</span>
             <span className="text-sm text-slate-600 font-medium">{language === 'mr' ? 'शाळा' : 'schools'}</span>
           </div>
-          <p className="text-[13px] text-slate-500 mt-1">
-            {language === 'mr' ? 'प्रशिक्षकांनी प्रत्यक्ष नोंदवलेल्या' : 'Registered by field trainers'}
+          <p className="text-sm text-slate-500 mt-1.5 truncate">
+            {language === 'mr' ? 'प्रशिक्षकांनी नोंदवलेल्या' : 'Registered by field trainers'}
           </p>
         </div>
 
         {/* Sessions Conducted */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#dfaf27] transition-all">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider">
-              {language === 'mr' ? 'पूर्ण झालेली सत्रे' : 'Sessions Logged'}
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs hover:border-[#dfaf27] transition-all">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider truncate">
+              {language === 'mr' ? 'पूर्ण सत्रे' : 'Sessions Logged'}
             </span>
-            <div className="w-9 h-9 rounded-xl bg-[#233d76]/10 text-[#233d76] flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-xl bg-[#233d76]/10 text-[#233d76] flex items-center justify-center shrink-0">
               <BookOpen className="w-4 h-4 text-[#233d76]" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline space-x-2">
+          <div className="mt-2.5 flex items-baseline space-x-2">
             <span className="text-3xl font-black text-[#233d76]">{kpiSessionsCount}</span>
-            <span className="text-sm text-slate-600 font-medium">{language === 'mr' ? 'पूर्ण सत्रे' : 'completed'}</span>
+            <span className="text-sm text-slate-600 font-medium">{language === 'mr' ? 'पूर्ण' : 'completed'}</span>
           </div>
-          <p className="text-[13px] text-slate-500 mt-1">
-            {language === 'mr' ? 'वर्गनिहाय पूर्ण झालेली सत्रे' : 'Class-wise sessions completed'}
+          <p className="text-sm text-slate-500 mt-1.5 truncate">
+            {language === 'mr' ? 'वर्गनिहाय पूर्ण सत्रे' : 'Class-wise sessions completed'}
           </p>
         </div>
 
         {/* Students Enrolled */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#dfaf27] transition-all">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs hover:border-[#dfaf27] transition-all">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-bold text-slate-600 uppercase tracking-wider truncate">
               {language === 'mr' ? 'नोंदवलेले विद्यार्थी' : 'Students Enrolled'}
             </span>
-            <div className="w-9 h-9 rounded-xl bg-[#dfaf27]/20 text-[#233d76] flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-xl bg-[#dfaf27]/20 text-[#233d76] flex items-center justify-center shrink-0">
               <TrendingUp className="w-4 h-4 text-[#233d76]" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline space-x-2">
+          <div className="mt-2.5 flex items-baseline space-x-2">
             <span className="text-3xl font-black text-[#233d76]">{kpiStudentsCount}</span>
             <span className="text-sm text-slate-600 font-medium">{language === 'mr' ? 'विद्यार्थी' : 'students'}</span>
           </div>
-          <p className="text-[13px] text-slate-500 mt-1">
+          <p className="text-sm text-slate-500 mt-1.5 truncate">
             {language === 'mr' ? 'गठ्ठा क्र. S-1 ते S-N' : 'Paper bundle mapped'}
           </p>
         </div>
