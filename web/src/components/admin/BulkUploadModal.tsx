@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { apiService } from '../../lib/api';
 import { getCurrentFinancialYear } from '../../lib/formatters';
 import { normalizeOrgCode } from '../../lib/security';
-import { getTrainerCandidates, findUserAssignmentConflict } from '../../lib/userGuards';
+import { findUserAssignmentConflict } from '../../lib/userGuards';
 import {
   BulkImportSummary,
   BulkParseResult,
@@ -101,10 +101,12 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
 
   const trainerOptions = useMemo(() => {
     const cleanOrg = normalizeOrgCode(selectedOrg?.code || selectedOrgCode);
-    const allTrainers = getTrainerCandidates(users);
-    return allTrainers.filter(
-      (u) => !u.organizationCode || normalizeOrgCode(u.organizationCode) === cleanOrg
-    );
+    return users.filter((u) => {
+      if (u.role !== 'FIELD_TRAINER' && u.role !== 'HEAD_TRAINER') return false;
+      if (selectedOrg?.id && u.organizationId === selectedOrg.id) return true;
+      if (u.organizationCode && normalizeOrgCode(u.organizationCode) === cleanOrg) return true;
+      return !u.organizationCode && !u.organizationId;
+    });
   }, [users, selectedOrg, selectedOrgCode]);
 
   const activeTrainer = useMemo(
