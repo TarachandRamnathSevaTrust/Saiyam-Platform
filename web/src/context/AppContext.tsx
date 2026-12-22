@@ -42,7 +42,7 @@ interface AppContextType {
   deleteSchool: (schoolId: string) => Promise<{ ok: boolean; error?: string }>;
   deleteAssessmentsByScope: (params: {
     schoolId: string;
-    paperType: PaperType;
+    paperType: PaperType | 'ALL';
     phase: 'PRE' | 'POST' | 'BOTH';
     standard?: string;
     division?: string;
@@ -849,7 +849,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteAssessmentsByScope = async (params: {
     schoolId: string;
-    paperType: PaperType;
+    paperType: PaperType | 'ALL';
     phase: 'PRE' | 'POST' | 'BOTH';
     standard?: string;
     division?: string;
@@ -882,7 +882,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAssessmentPairs((prev) =>
       prev
         .map((pair) => {
-          if (pair.paperType !== params.paperType || !matchingStudentIds.has(pair.studentId)) {
+          if (
+            (params.paperType !== 'ALL' && pair.paperType !== params.paperType) ||
+            !matchingStudentIds.has(pair.studentId)
+          ) {
             return pair;
           }
           const nextPre =

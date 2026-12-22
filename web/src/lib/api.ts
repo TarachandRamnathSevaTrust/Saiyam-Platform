@@ -1269,7 +1269,7 @@ export const apiService = {
 
   async deleteAssessmentsByScope(params: {
     schoolId: string;
-    paperType: PaperType;
+    paperType: PaperType | 'ALL';
     phase: 'PRE' | 'POST' | 'BOTH';
     standard?: string;
     division?: string;
@@ -1303,8 +1303,11 @@ export const apiService = {
         .from('assessments')
         .delete()
         .in('student_id', studentIds)
-        .eq('paper_type', params.paperType)
         .select('id');
+
+      if (params.paperType !== 'ALL') {
+        deleteQuery = deleteQuery.eq('paper_type', params.paperType);
+      }
 
       if (params.phase !== 'BOTH') {
         deleteQuery = deleteQuery.eq('phase', params.phase);

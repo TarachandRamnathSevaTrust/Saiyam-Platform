@@ -1,8 +1,8 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { PaperType } from '@saiyam/shared';
 import { useApp } from '../../context/AppContext';
 import { matchesFinancialYear } from '../../lib/formatters';
-import { AlertTriangle, CheckCircle2, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, Trash2, X } from 'lucide-react';
 
 interface DeletePaperAssessmentsModalProps {
   isOpen: boolean;
@@ -29,11 +29,24 @@ export const DeletePaperAssessmentsModal: React.FC<DeletePaperAssessmentsModalPr
 
   const [selectedSchoolId, setSelectedSchoolId] = useState<string>(fySchools[0]?.id || '');
   const [selectedClassDiv, setSelectedClassDiv] = useState<string>('ALL');
-  const [selectedPaper, setSelectedPaper] = useState<PaperType>('MKMH');
+  const [selectedPaper, setSelectedPaper] = useState<PaperType | 'ALL'>('ALL');
   const [selectedPhase, setSelectedPhase] = useState<'PRE' | 'POST' | 'BOTH'>('PRE');
+  const [openDropdown, setOpenDropdown] = useState<'SCHOOL' | 'CLASS' | 'PAPER' | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openDropdown) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-delete-paper-dropdown]')) {
+        setOpenDropdown(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [openDropdown]);
 
   const activeSchoolId = useMemo(() => {
     if (fySchools.some((s) => s.id === selectedSchoolId)) return selectedSchoolId;
@@ -73,7 +86,12 @@ export const DeletePaperAssessmentsModal: React.FC<DeletePaperAssessmentsModalPr
 
     let count = 0;
     assessmentPairs.forEach((pair) => {
-      if (pair.paperType !== selectedPaper || !matchingStudentIds.has(pair.studentId)) return;
+      if (
+        (selectedPaper !== 'ALL' && pair.paperType !== selectedPaper) ||
+        !matchingStudentIds.has(pair.studentId)
+      ) {
+        return;
+      }
       if ((selectedPhase === 'PRE' || selectedPhase === 'BOTH') && pair.preTest) count += 1;
       if ((selectedPhase === 'POST' || selectedPhase === 'BOTH') && pair.postTest) count += 1;
     });
@@ -151,74 +169,202 @@ export const DeletePaperAssessmentsModal: React.FC<DeletePaperAssessmentsModalPr
 
         <div className="p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="sm:col-span-2">
+            {/* School Custom Dropdown */}
+            <div className="sm:col-span-2 relative" data-delete-paper-dropdown="school">
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 {language === 'mr' ? 'शाळा निवडा *' : 'Select School *'}
               </label>
-              <select
-                value={activeSchoolId}
-                onChange={(e) => {
-                  setSelectedSchoolId(e.target.value);
-                  setSelectedClassDiv('ALL');
-                  setSuccessMsg(null);
-                  setErrorMsg(null);
-                }}
-                disabled={isDeleting}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-rose-500"
+              <button
+                type="button"
+                disabled={isDeleting || fySchools.length === 0}
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'SCHOOL' ? null : 'SCHOOL'))
+                }
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 hover:border-[#233d76] bg-white text-sm font-semibold text-slate-800 cursor-pointer disabled:opacity-50"
               >
-                {fySchools.length === 0 ? (
-                  <option value="">No schools in selected FY</option>
-                ) : (
-                  fySchools.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.financialYear || '2026-27'})
-                    </option>
-                  ))
-                )}
-              </select>
+                <span className="truncate">
+                  {fySchools.length === 0
+                    ? 'No schools in selected FY'
+                    : (() => {
+                        const active = fySchools.find((s) => s.id === activeSchoolId);
+                        return active
+                          ? `${active.name} (${active.financialYear || '2026-27'})`
+                          : '';
+                      })()}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
+                    openDropdown === 'SCHOOL' ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {openDropdown === 'SCHOOL' && fySchools.length > 0 && (
+                <div className="absolute left-0 right-0 mt-1.5 bg-white rounded-xl shadow-2xl border border-slate-200 z-50 max-h-56 overflow-y-auto py-1">
+                  {fySchools.map((s) => {
+                    const isSelected = activeSchoolId === s.id;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedSchoolId(s.id);
+                          setSelectedClassDiv('ALL');
+                          setSuccessMsg(null);
+                          setErrorMsg(null);
+                          setOpenDropdown(null);
+                        }}
+                        className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-[#233d76]/10 text-[#233d76] font-extrabold'
+                            : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {s.name} ({s.financialYear || '2026-27'})
+                        </span>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-[#233d76] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            <div>
+            {/* Class / Division Custom Dropdown */}
+            <div className="relative" data-delete-paper-dropdown="class">
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 {language === 'mr' ? 'इयत्ता व तुकडी' : 'Class / Division'}
               </label>
-              <select
-                value={selectedClassDiv}
-                onChange={(e) => {
-                  setSelectedClassDiv(e.target.value);
-                  setSuccessMsg(null);
-                }}
+              <button
+                type="button"
                 disabled={isDeleting}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-rose-500"
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'CLASS' ? null : 'CLASS'))
+                }
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 hover:border-[#233d76] bg-white text-sm font-semibold text-slate-800 cursor-pointer disabled:opacity-50"
               >
-                <option value="ALL">
-                  {language === 'mr' ? 'सर्व वर्ग (All Classes)' : 'All Classes'}
-                </option>
-                {classDivOptions.map((cd) => (
-                  <option key={cd} value={cd}>
-                    {cd}
-                  </option>
-                ))}
-              </select>
+                <span className="truncate">
+                  {selectedClassDiv === 'ALL'
+                    ? language === 'mr'
+                      ? 'सर्व वर्ग (All Classes)'
+                      : 'All Classes'
+                    : selectedClassDiv}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
+                    openDropdown === 'CLASS' ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {openDropdown === 'CLASS' && (
+                <div className="absolute left-0 right-0 mt-1.5 bg-white rounded-xl shadow-2xl border border-slate-200 z-50 max-h-48 overflow-y-auto py-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedClassDiv('ALL');
+                      setSuccessMsg(null);
+                      setOpenDropdown(null);
+                    }}
+                    className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between cursor-pointer transition-colors ${
+                      selectedClassDiv === 'ALL'
+                        ? 'bg-[#233d76]/10 text-[#233d76] font-extrabold'
+                        : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                    }`}
+                  >
+                    <span>{language === 'mr' ? 'सर्व वर्ग (All Classes)' : 'All Classes'}</span>
+                    {selectedClassDiv === 'ALL' && (
+                      <Check className="w-3.5 h-3.5 text-[#233d76]" />
+                    )}
+                  </button>
+                  {classDivOptions.map((cd) => {
+                    const isSelected = selectedClassDiv === cd;
+                    return (
+                      <button
+                        key={cd}
+                        type="button"
+                        onClick={() => {
+                          setSelectedClassDiv(cd);
+                          setSuccessMsg(null);
+                          setOpenDropdown(null);
+                        }}
+                        className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-[#233d76]/10 text-[#233d76] font-extrabold'
+                            : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                        }`}
+                      >
+                        <span>{cd}</span>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-[#233d76]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            <div>
+            {/* Paper Custom Dropdown */}
+            <div className="relative" data-delete-paper-dropdown="paper">
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 {language === 'mr' ? 'पेपर निवडा *' : 'Paper *'}
               </label>
-              <select
-                value={selectedPaper}
-                onChange={(e) => {
-                  setSelectedPaper(e.target.value as PaperType);
-                  setSuccessMsg(null);
-                }}
+              <button
+                type="button"
                 disabled={isDeleting}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-rose-500"
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'PAPER' ? null : 'PAPER'))
+                }
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 hover:border-[#233d76] bg-white text-sm font-semibold text-slate-800 cursor-pointer disabled:opacity-50"
               >
-                <option value="MKMH">1. MKMH</option>
-                <option value="MMAT">2. MMAT</option>
-                <option value="ERT">3. MMET (ERT)</option>
-              </select>
+                <span className="truncate">
+                  {selectedPaper === 'ALL'
+                    ? language === 'mr'
+                      ? 'सर्व पेपर्स'
+                      : 'All Papers'
+                    : selectedPaper === 'MKMH'
+                    ? '1. MKMH'
+                    : selectedPaper === 'MMAT'
+                    ? '2. MMAT'
+                    : '3. MMET (ERT)'}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
+                    openDropdown === 'PAPER' ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {openDropdown === 'PAPER' && (
+                <div className="absolute left-0 right-0 mt-1.5 bg-white rounded-xl shadow-2xl border border-slate-200 z-50 py-1 overflow-hidden">
+                  {(
+                    [
+                      { id: 'ALL', label: language === 'mr' ? 'सर्व पेपर्स (All)' : 'All Papers' },
+                      { id: 'MKMH', label: '1. MKMH' },
+                      { id: 'MMAT', label: '2. MMAT' },
+                      { id: 'ERT', label: '3. MMET (ERT)' },
+                    ] as const
+                  ).map((opt) => {
+                    const isSelected = selectedPaper === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPaper(opt.id);
+                          setSuccessMsg(null);
+                          setOpenDropdown(null);
+                        }}
+                        className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-[#233d76]/10 text-[#233d76] font-extrabold'
+                            : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-[#233d76]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
