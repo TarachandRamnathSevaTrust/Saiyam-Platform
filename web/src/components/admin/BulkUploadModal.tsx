@@ -219,7 +219,15 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
     setImportSummary(null);
     const files = Array.from(fileList);
     try {
-      const merged: BulkParseResult = {
+      const newlyParsed: {
+        fileNames: string[];
+        schools: BulkParseResult['schools'];
+        sessions: BulkParseResult['sessions'];
+        students: BulkParseResult['students'];
+        errors: string[];
+        warnings: string[];
+      } = {
+        fileNames: [],
         schools: [],
         sessions: [],
         students: [],
@@ -229,16 +237,30 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
       for (const file of files) {
         const buffer = await file.arrayBuffer();
         const parsed = parseBulkUploadWorkbook(buffer, paperType);
-        merged.schools.push(...parsed.schools);
-        merged.sessions.push(...parsed.sessions);
-        merged.students.push(...parsed.students);
-        merged.errors.push(...parsed.errors.map((e) => `[${paperType} • ${file.name}] ${e}`));
-        merged.warnings.push(...parsed.warnings.map((w) => `[${paperType} • ${file.name}] ${w}`));
+        newlyParsed.fileNames.push(file.name);
+        newlyParsed.schools.push(...parsed.schools);
+        newlyParsed.sessions.push(...parsed.sessions);
+        newlyParsed.students.push(...parsed.students);
+        newlyParsed.errors.push(...parsed.errors.map((e) => `[${paperType} • ${file.name}] ${e}`));
+        newlyParsed.warnings.push(...parsed.warnings.map((w) => `[${paperType} • ${file.name}] ${w}`));
       }
-      setPaperUploads((prev) => ({
-        ...prev,
-        [paperType]: { fileNames: files.map((f) => f.name), parsed: merged },
-      }));
+      setPaperUploads((prev) => {
+        const existing = prev[paperType];
+        const prevParsed = existing.parsed;
+        return {
+          ...prev,
+          [paperType]: {
+            fileNames: [...existing.fileNames, ...newlyParsed.fileNames],
+            parsed: {
+              schools: [...(prevParsed?.schools || []), ...newlyParsed.schools],
+              sessions: [...(prevParsed?.sessions || []), ...newlyParsed.sessions],
+              students: [...(prevParsed?.students || []), ...newlyParsed.students],
+              errors: [...(prevParsed?.errors || []), ...newlyParsed.errors],
+              warnings: [...(prevParsed?.warnings || []), ...newlyParsed.warnings],
+            },
+          },
+        };
+      });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to read spreadsheet file.';
       setSubmitError(msg);
@@ -665,7 +687,10 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
                       accept=".xlsx,.xls,.csv"
                       multiple
                       className="hidden"
-                      onChange={(e) => void handlePaperFilesSelected(slot.paper, e.target.files)}
+                      onChange={(e) => {
+                        void handlePaperFilesSelected(slot.paper, e.target.files);
+                        e.target.value = '';
+                      }}
                     />
                     <button
                       type="button"
@@ -685,33 +710,38 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
                       <div className="text-xs font-extrabold text-slate-900">{slot.title}</div>
                       <div className="text-[11px] text-slate-500">{slot.subtitle}</div>
                       {fileCount > 0 ? (
-                        <div className="flex items-center gap-1.5 mt-1">
-                          <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
-                            {fileCount} {fileCount === 1 ? 'file' : 'files'} • {rowCount} rows
-                          </span>
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPaperUploads((prev) => ({
-                                ...prev,
-                                [slot.paper]: { fileNames: [], parsed: null },
-                              }));
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
+                        <div className="flex flex-col items-center gap-1 mt-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
+                              {fileCount} {fileCount === 1 ? 'file' : 'files'} • {rowCount} rows
+                            </span>
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
                                 e.stopPropagation();
                                 setPaperUploads((prev) => ({
                                   ...prev,
                                   [slot.paper]: { fileNames: [], parsed: null },
                                 }));
-                              }
-                            }}
-                            className="p-0.5 rounded-full bg-rose-100 text-rose-700 hover:bg-rose-200 cursor-pointer"
-                            title="Clear selected files"
-                          >
-                            <X className="w-3 h-3" />
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.stopPropagation();
+                                  setPaperUploads((prev) => ({
+                                    ...prev,
+                                    [slot.paper]: { fileNames: [], parsed: null },
+                                  }));
+                                }
+                              }}
+                              className="p-0.5 rounded-full bg-rose-100 text-rose-700 hover:bg-rose-200 cursor-pointer"
+                              title="Clear selected files"
+                            >
+                              <X className="w-3 h-3" />
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-bold text-[#233d76]">
+                            {language === 'mr' ? '+ आणखी फाईल्स जोडा' : '+ Add more files'}
                           </span>
                         </div>
                       ) : (
