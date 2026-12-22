@@ -1,9 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { ShieldCheck, LogOut, Calendar, Menu, X, Check, ChevronDown, Lock } from 'lucide-react';
+import { ShieldCheck, LogOut, Calendar, Menu, X, Check, ChevronDown, Lock, LayoutDashboard, Building2 } from 'lucide-react';
 import { formatOrgName } from '../../lib/formatters';
 
-export const Header: React.FC = () => {
+interface HeaderProps {
+  activeTab?: string;
+  onNavigateTab?: (tab: string) => void;
+}
+
+export const Header: React.FC<HeaderProps> = ({ activeTab, onNavigateTab }) => {
   const {
     currentUser,
     logout,
@@ -240,6 +245,55 @@ export const Header: React.FC = () => {
                     <ShieldCheck className="w-4 h-4 text-[#dfaf27] shrink-0" />
                     <span>DPDP Act (2023) Protected</span>
                   </div>
+
+                  {/* Trust Admin Operations Navigation (Moved out of main Trustee dashboard) */}
+                  {currentUser.role === 'TRUST_ADMIN' && onNavigateTab && (
+                    <div className="p-2.5 border-b border-slate-100 space-y-1">
+                      <span className="px-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                        {language === 'mr' ? 'प्रशासन व कामकाज' : 'Admin & Operations'}
+                      </span>
+                      {(
+                        [
+                          {
+                            id: 'DASHBOARD',
+                            label: language === 'mr' ? 'विश्वस्त डॅशबोर्ड' : 'Trust Dashboard',
+                            icon: LayoutDashboard,
+                          },
+                          {
+                            id: 'GOVERNANCE',
+                            label: language === 'mr' ? 'प्रशासन (संस्था व प्रशिक्षक)' : 'Governance (Orgs & Trainers)',
+                            icon: ShieldCheck,
+                          },
+                          {
+                            id: 'SCHOOLS',
+                            label: language === 'mr' ? 'शाळा व गठ्ठा पडताळणी' : 'Schools & Bundle Audit',
+                            icon: Building2,
+                          },
+                        ] as const
+                      ).map((item) => {
+                        const Icon = item.icon;
+                        const isActive = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              onNavigateTab(item.id);
+                              setIsMobileMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                              isActive
+                                ? 'bg-[#233d76] text-white'
+                                : 'text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#dfaf27]' : 'text-[#233d76]'}`} />
+                            <span className="truncate">{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Financial Year Selector (Mobile: Locked for FT, Selectable for Admin/Coordinator) */}
                   <div className="sm:hidden p-3 border-b border-slate-100 space-y-2">

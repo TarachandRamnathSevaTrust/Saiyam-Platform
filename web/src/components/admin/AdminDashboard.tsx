@@ -50,8 +50,8 @@ export const AdminDashboard: React.FC = () => {
   // Quick search query for student table (student name or S-bundle #)
   const [tableSearchQuery, setTableSearchQuery] = useState<string>('');
 
-  // Show only 2 students initially, with 'Show More' / 'Show Less' toggle
-  const [showAllStudents, setShowAllStudents] = useState<boolean>(false);
+  // Show 2 students initially, expanding in batches of 5 on "Show More"
+  const [visibleStudentsCount, setVisibleStudentsCount] = useState<number>(2);
   // Curriculum Phase filter state ('ALL', 1, 2, 3)
   const [curriculumPhaseFilter, setCurriculumPhaseFilter] = useState<'ALL' | 1 | 2 | 3>('ALL');
   const [selectedSessionClassFilter, setSelectedSessionClassFilter] = useState<string>('ALL');
@@ -166,8 +166,8 @@ export const AdminDashboard: React.FC = () => {
     return true;
   });
 
-  // Group / paginate filteredPairs to display only first 2 distinct students when collapsed
-  const { displayedPairs, totalUniqueStudents, isTruncated } = useMemo(() => {
+  // Group / paginate filteredPairs to display visibleStudentsCount distinct students
+  const { displayedPairs, totalUniqueStudents, visibleUniqueCount, isTruncated } = useMemo(() => {
     const distinctIds: string[] = [];
     for (const p of filteredPairs) {
       if (!distinctIds.includes(p.studentId)) {
@@ -176,23 +176,25 @@ export const AdminDashboard: React.FC = () => {
     }
     const totalCount = distinctIds.length;
 
-    if (showAllStudents || totalCount <= 2) {
+    if (visibleStudentsCount >= totalCount) {
       return {
         displayedPairs: filteredPairs,
         totalUniqueStudents: totalCount,
+        visibleUniqueCount: totalCount,
         isTruncated: false,
       };
     }
 
-    const allowedIds = new Set(distinctIds.slice(0, 2));
+    const allowedIds = new Set(distinctIds.slice(0, visibleStudentsCount));
     const sliced = filteredPairs.filter((p) => allowedIds.has(p.studentId));
 
     return {
       displayedPairs: sliced,
       totalUniqueStudents: totalCount,
+      visibleUniqueCount: allowedIds.size,
       isTruncated: true,
     };
-  }, [filteredPairs, showAllStudents]);
+  }, [filteredPairs, visibleStudentsCount]);
 
   // Master Curriculum sessions (fallback to ALL_25_SESSIONS)
   const masterSessions = useMemo(() => {
@@ -277,10 +279,13 @@ export const AdminDashboard: React.FC = () => {
     });
 
     if (pairs.length === 0) {
-      return { pre: 0, post: 0, delta: 0, count: 0 };
+      return { pre: 0, post: 0, delta: 0, count: 0, improvedCount: 0, improvedPct: 0 };
     }
     const preSum = pairs.reduce((acc, p) => acc + (p.preTest?.scorePercentage || 0), 0);
     const postSum = pairs.reduce((acc, p) => acc + (p.postTest?.scorePercentage || 0), 0);
+    const improvedCount = pairs.filter(
+      (p) => (p.postTest?.scorePercentage || 0) > (p.preTest?.scorePercentage || 0)
+    ).length;
     const preAvg = Number((preSum / pairs.length).toFixed(1));
     const postAvg = Number((postSum / pairs.length).toFixed(1));
     return {
@@ -288,12 +293,137 @@ export const AdminDashboard: React.FC = () => {
       post: postAvg,
       delta: Number((postAvg - preAvg).toFixed(1)),
       count: pairs.length,
+      improvedCount,
+      improvedPct: Math.round((improvedCount / pairs.length) * 100),
     };
   };
 
   const mkmhMetrics = calcPaperMetrics('MKMH');
   const mmatMetrics = calcPaperMetrics('MMAT');
   const ertMetrics = calcPaperMetrics('ERT');
+
+  const overallImpactSummary = useMemo(() => {
+    const paperList = [mkmhMetrics, mmatMetrics, ertMetrics];
+    const totalPaired = paperList.reduce((sum, m) => sum + m.count, 0);
+    const totalImproved = paperList.reduce((sum, m) => sum + m.improvedCount, 0);
+    const weightedPre =
+      totalPaired > 0
+        ? Number(
+            (paperList.reduce((sum, m) => sum + m.pre * m.count, 0) / totalPaired).toFixed(1)
+          )
+        : 0;
+    const weightedPost =
+      totalPaired > 0
+        ? Number(
+            (paperList.reduce((sum, m) => sum + m.post * m.count, 0) / totalPaired).toFixed(1)
+          )
+        : 0;
+    const avgDelta = Number((weightedPost - weightedPre).toFixed(1));
+    const improvedRate = totalPaired > 0 ? Math.round((totalImproved / totalPaired) * 100) : 0;
+
+    const scopedSchoolsList =
+      selectedSchoolFilter !== 'ALL'
+        ? trainerScopedSchools.filter((s) => s.id === selectedSchoolFilter)
+        : trainerScopedSchools;
+    const scopedStudentsCount = students.filter(
+      (st) =>
+        matchesFinancialYear(st.financialYear, financialYear) &&
+        scopedSchoolsList.some((s) => s.id === st.schoolId)
+    ).length;
+
+    return {
+      totalPaired,
+      totalImproved,
+      improvedRate,
+      weightedPre,
+      weightedPost,
+      avgDelta,
+      scopedSchoolsCount: scopedSchoolsList.length,
+      scopedStudentsCount,
+    };
+  }, [
+    mkmhMetrics,
+    mmatMetrics,
+    ertMetrics,
+    selectedSchoolFilter,
+    trainerScopedSchools,
+    students,
+    financialYear,
+  ]);
+
+  const schoolImpactRows = useMemo(() => {
+    const scopedList =
+      selectedSchoolFilter !== 'ALL'
+        ? trainerScopedSchools.filter((s) => s.id === selectedSchoolFilter)
+        : trainerScopedSchools;
+
+    return scopedList
+      .map((sch) => {
+        const schStudents = students.filter(
+          (st) =>
+            st.schoolId === sch.id &&
+            matchesFinancialYear(st.financialYear, financialYear)
+        );
+        const schStudentIds = new Set(schStudents.map((st) => st.id));
+        const schPairs = assessmentPairs.filter(
+          (p) =>
+            schStudentIds.has(p.studentId) &&
+            matchesFinancialYear(p.financialYear, financialYear) &&
+            p.preTest &&
+            p.postTest
+        );
+
+        const getPaperDelta = (pt: 'MKMH' | 'MMAT' | 'ERT'): number | null => {
+          const list = schPairs.filter((p) => p.paperType === pt);
+          if (list.length === 0) return null;
+          const avgPre =
+            list.reduce((s, p) => s + (p.preTest?.scorePercentage || 0), 0) / list.length;
+          const avgPost =
+            list.reduce((s, p) => s + (p.postTest?.scorePercentage || 0), 0) / list.length;
+          return Number((avgPost - avgPre).toFixed(1));
+        };
+
+        const mkmhDelta = getPaperDelta('MKMH');
+        const mmatDelta = getPaperDelta('MMAT');
+        const mmetDelta = getPaperDelta('ERT');
+        const validDeltas = [mkmhDelta, mmatDelta, mmetDelta].filter(
+          (d): d is number => d !== null
+        );
+        const overallDelta =
+          validDeltas.length > 0
+            ? Number(
+                (validDeltas.reduce((a, b) => a + b, 0) / validDeltas.length).toFixed(1)
+              )
+            : null;
+
+        const trainerObj = users.find(
+          (u) => u.id === sch.assignedTrainerId || u.authUserId === sch.assignedTrainerId
+        );
+        const sessionsDone = sessionLogs.filter(
+          (l) => l.schoolId === sch.id && matchesFinancialYear(l.financialYear, financialYear)
+        ).length;
+
+        return {
+          school: sch,
+          trainerName: trainerObj?.fullName || sch.assignedTrainerName || 'Unassigned',
+          studentCount: schStudents.length,
+          sessionsDone,
+          mkmhDelta,
+          mmatDelta,
+          mmetDelta,
+          overallDelta,
+        };
+      })
+      .sort((a, b) => (b.overallDelta ?? -999) - (a.overallDelta ?? -999));
+  }, [
+    selectedSchoolFilter,
+    trainerScopedSchools,
+    students,
+    assessmentPairs,
+    financialYear,
+    users,
+    sessionLogs,
+  ]);
 
   const renderDeltaBadge = (delta: number) => {
     if (delta > 0) {
@@ -651,8 +781,86 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
 
+            {/* Trustee Executive Impact Brief */}
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50/80 rounded-2xl p-3.5 border border-slate-200 border-t-4 border-t-[#233d76]">
+              <div className="bg-white rounded-xl p-3.5 border border-slate-200/90 shadow-2xs">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                  {language === 'mr' ? 'एकूण कार्यक्रम प्रभाव' : 'Overall Program Gain'}
+                </span>
+                <div className="mt-1 flex items-center space-x-1">
+                  {overallImpactSummary.avgDelta > 0 && (
+                    <ArrowUpRight className="w-5 h-5 text-emerald-600 stroke-[2.5]" />
+                  )}
+                  <span
+                    className={`text-xl sm:text-2xl font-black ${
+                      overallImpactSummary.avgDelta > 0
+                        ? 'text-emerald-600'
+                        : overallImpactSummary.avgDelta < 0
+                        ? 'text-rose-600'
+                        : 'text-[#233d76]'
+                    }`}
+                  >
+                    {overallImpactSummary.avgDelta > 0
+                      ? `+${overallImpactSummary.avgDelta}%`
+                      : `${overallImpactSummary.avgDelta}%`}
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500 block mt-0.5">
+                  {overallImpactSummary.weightedPre}% → {overallImpactSummary.weightedPost}%
+                </span>
+              </div>
+
+              <div className="bg-white rounded-xl p-3.5 border border-slate-200/90 shadow-2xs">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                  {language === 'mr' ? 'प्रगती केलेले विद्यार्थी' : 'Youth Improved'}
+                </span>
+                <div className="mt-1 flex items-baseline space-x-1.5">
+                  <span className="text-xl sm:text-2xl font-black text-emerald-600">
+                    {overallImpactSummary.improvedRate}%
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500 block mt-0.5">
+                  {overallImpactSummary.totalImproved} / {overallImpactSummary.totalPaired}{' '}
+                  {language === 'mr' ? 'चाचण्यांमध्ये वाढ' : 'evaluations'}
+                </span>
+              </div>
+
+              <div className="bg-white rounded-xl p-3.5 border border-slate-200/90 shadow-2xs">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                  {language === 'mr' ? 'सहभागी युवा वर्ग' : 'Active Youth Cohort'}
+                </span>
+                <div className="mt-1 flex items-baseline space-x-1.5">
+                  <span className="text-xl sm:text-2xl font-black text-[#233d76]">
+                    {overallImpactSummary.scopedStudentsCount}
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500 block mt-0.5">
+                  {overallImpactSummary.scopedSchoolsCount}{' '}
+                  {language === 'mr'
+                    ? 'शाळा'
+                    : overallImpactSummary.scopedSchoolsCount === 1
+                    ? 'School'
+                    : 'Schools'}
+                </span>
+              </div>
+
+              <div className="bg-white rounded-xl p-3.5 border border-slate-200/90 shadow-2xs">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                  {language === 'mr' ? 'सत्र अंमलबजावणी' : 'Field Sessions'}
+                </span>
+                <div className="mt-1 flex items-baseline space-x-1.5">
+                  <span className="text-xl sm:text-2xl font-black text-[#233d76]">
+                    {scopedSessionLogs.length}
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500 block mt-0.5">
+                  {language === 'mr' ? 'नोंदवलेली वर्ग सत्रे' : 'Class sessions logged'}
+                </span>
+              </div>
+            </div>
+
             {/* 3 Papers Cards Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-5">
               {/* Paper 1: MKMH */}
               <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 hover:border-[#233d76] transition-all flex flex-col justify-between h-full shadow-2xs">
                 <div>
@@ -669,19 +877,38 @@ export const AdminDashboard: React.FC = () => {
                       {renderDeltaBadge(mkmhMetrics.delta)}
                     </div>
                   </div>
-                  <div className="mt-4 grid grid-cols-2 gap-2.5 text-center">
-                    <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-slate-400 block text-[11px] font-medium">Pre %</span>
-                      <span className="text-base font-bold text-slate-700">{mkmhMetrics.pre}%</span>
+                  <div className="mt-4 space-y-2.5">
+                    <div>
+                      <div className="flex justify-between text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>{language === 'mr' ? 'पूर्व (Baseline)' : 'Pre (Baseline)'}</span>
+                        <span className="font-bold text-slate-700">{mkmhMetrics.pre}%</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-slate-400 rounded-full transition-all duration-500"
+                          style={{ width: `${Math.min(100, mkmhMetrics.pre)}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-slate-400 block text-[11px] font-medium">Post %</span>
-                      <span className="text-base font-bold text-[#233d76]">{mkmhMetrics.post}%</span>
+                    <div>
+                      <div className="flex justify-between text-[11px] font-semibold text-[#233d76] mb-1">
+                        <span>{language === 'mr' ? 'उत्तर (Outcome)' : 'Post (Outcome)'}</span>
+                        <span className="font-black text-[#233d76]">{mkmhMetrics.post}%</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-[#233d76] rounded-full transition-all duration-500"
+                          style={{ width: `${Math.min(100, mkmhMetrics.post)}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
-                <div className="mt-4 pt-2.5 border-t border-slate-200/70 text-[11px] text-slate-500 text-center font-medium">
-                  {mkmhMetrics.count} {language === 'mr' ? 'तुलनात्मक जोड्या' : 'paired records'}
+                <div className="mt-4 pt-2.5 border-t border-slate-200/70 text-[11px] text-slate-600 flex items-center justify-between font-semibold">
+                  <span>{mkmhMetrics.count} {language === 'mr' ? 'जोड्या' : 'paired'}</span>
+                  <span className="text-emerald-700">
+                    {mkmhMetrics.improvedPct}% {language === 'mr' ? 'प्रगती' : 'improved'}
+                  </span>
                 </div>
               </div>
 
@@ -701,23 +928,42 @@ export const AdminDashboard: React.FC = () => {
                       {renderDeltaBadge(mmatMetrics.delta)}
                     </div>
                   </div>
-                  <div className="mt-4 grid grid-cols-2 gap-2.5 text-center">
-                    <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-slate-400 block text-[11px] font-medium">Pre %</span>
-                      <span className="text-base font-bold text-slate-700">{mmatMetrics.pre}%</span>
+                  <div className="mt-4 space-y-2.5">
+                    <div>
+                      <div className="flex justify-between text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>{language === 'mr' ? 'पूर्व (Baseline)' : 'Pre (Baseline)'}</span>
+                        <span className="font-bold text-slate-700">{mmatMetrics.pre}%</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-slate-400 rounded-full transition-all duration-500"
+                          style={{ width: `${Math.min(100, mmatMetrics.pre)}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-slate-400 block text-[11px] font-medium">Post %</span>
-                      <span className="text-base font-bold text-[#233d76]">{mmatMetrics.post}%</span>
+                    <div>
+                      <div className="flex justify-between text-[11px] font-semibold text-[#233d76] mb-1">
+                        <span>{language === 'mr' ? 'उत्तर (Outcome)' : 'Post (Outcome)'}</span>
+                        <span className="font-black text-[#233d76]">{mmatMetrics.post}%</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-[#233d76] rounded-full transition-all duration-500"
+                          style={{ width: `${Math.min(100, mmatMetrics.post)}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
-                <div className="mt-4 pt-2.5 border-t border-slate-200/70 text-[11px] text-slate-500 text-center font-medium">
-                  {mmatMetrics.count} {language === 'mr' ? 'तुलनात्मक जोड्या' : 'paired records'}
+                <div className="mt-4 pt-2.5 border-t border-slate-200/70 text-[11px] text-slate-600 flex items-center justify-between font-semibold">
+                  <span>{mmatMetrics.count} {language === 'mr' ? 'जोड्या' : 'paired'}</span>
+                  <span className="text-emerald-700">
+                    {mmatMetrics.improvedPct}% {language === 'mr' ? 'प्रगती' : 'improved'}
+                  </span>
                 </div>
               </div>
 
-              {/* Paper 3: ERT */}
+              {/* Paper 3: MMET / ERT */}
               <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 hover:border-[#233d76] transition-all flex flex-col justify-between h-full shadow-2xs">
                 <div>
                   <div className="flex justify-between items-start gap-2 min-h-[56px]">
@@ -726,29 +972,167 @@ export const AdminDashboard: React.FC = () => {
                         {language === 'mr' ? 'चाचणी ३' : 'Paper 3'}
                       </span>
                       <h3 className="text-sm font-bold text-slate-900 mt-0.5 trust-heading leading-snug">
-                        {language === 'mr' ? 'स्व-भावना नियमन (ERT)' : 'Emotion Regulation Test (ERT)'}
+                        {language === 'mr' ? 'स्व-भावना नियमन (MMET)' : 'Emotion Regulation (MMET / ERT)'}
                       </h3>
                     </div>
                     <div className="shrink-0">
                       {renderDeltaBadge(ertMetrics.delta)}
                     </div>
                   </div>
-                  <div className="mt-4 grid grid-cols-2 gap-2.5 text-center">
-                    <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-slate-400 block text-[11px] font-medium">Pre %</span>
-                      <span className="text-base font-bold text-slate-700">{ertMetrics.pre}%</span>
+                  <div className="mt-4 space-y-2.5">
+                    <div>
+                      <div className="flex justify-between text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>{language === 'mr' ? 'पूर्व (Baseline)' : 'Pre (Baseline)'}</span>
+                        <span className="font-bold text-slate-700">{ertMetrics.pre}%</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-slate-400 rounded-full transition-all duration-500"
+                          style={{ width: `${Math.min(100, ertMetrics.pre)}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-slate-400 block text-[11px] font-medium">Post %</span>
-                      <span className="text-base font-bold text-[#233d76]">{ertMetrics.post}%</span>
+                    <div>
+                      <div className="flex justify-between text-[11px] font-semibold text-[#233d76] mb-1">
+                        <span>{language === 'mr' ? 'उत्तर (Outcome)' : 'Post (Outcome)'}</span>
+                        <span className="font-black text-[#233d76]">{ertMetrics.post}%</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-[#233d76] rounded-full transition-all duration-500"
+                          style={{ width: `${Math.min(100, ertMetrics.post)}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
-                <div className="mt-4 pt-2.5 border-t border-slate-200/70 text-[11px] text-slate-500 text-center font-medium">
-                  {ertMetrics.count} {language === 'mr' ? 'तुलनात्मक जोड्या' : 'paired records'}
+                <div className="mt-4 pt-2.5 border-t border-slate-200/70 text-[11px] text-slate-600 flex items-center justify-between font-semibold">
+                  <span>{ertMetrics.count} {language === 'mr' ? 'जोड्या' : 'paired'}</span>
+                  <span className="text-emerald-700">
+                    {ertMetrics.improvedPct}% {language === 'mr' ? 'प्रगती' : 'improved'}
+                  </span>
                 </div>
               </div>
             </div>
+
+            {/* School-Wise Impact Comparison Table (Trustee Accountability View) */}
+            {schoolImpactRows.length > 0 && (
+              <div className="mt-6 bg-slate-50/70 rounded-2xl border border-slate-200 overflow-hidden">
+                <div className="px-4 py-3 bg-white border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 trust-heading">
+                      {language === 'mr'
+                        ? 'शाळानिहाय प्रभाव तुलना (Trustee Summary)'
+                        : 'School-Wise Impact Comparison (Trustee Summary)'}
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      {language === 'mr'
+                        ? 'तपशील पाहण्यासाठी कोणत्याही शाळेवर क्लिक करा.'
+                        : 'Click any school row to filter the entire dashboard to that school.'}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-bold text-[#233d76] bg-[#f0da9a]/50 px-2.5 py-1 rounded-lg border border-[#dfaf27]/40 self-start sm:self-auto">
+                    {schoolImpactRows.length}{' '}
+                    {language === 'mr'
+                      ? 'शाळा'
+                      : schoolImpactRows.length === 1
+                      ? 'School'
+                      : 'Schools'}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#233d76] text-white text-[11px] uppercase tracking-wider">
+                      <tr>
+                        <th className="py-2.5 px-3 font-bold">
+                          {language === 'mr' ? 'शाळा' : 'School'}
+                        </th>
+                        <th className="py-2.5 px-2.5 font-bold">
+                          {language === 'mr' ? 'प्रशिक्षक' : 'Trainer'}
+                        </th>
+                        <th className="py-2.5 px-2.5 font-bold text-center">
+                          {language === 'mr' ? 'विद्यार्थी' : 'Youth'}
+                        </th>
+                        <th className="py-2.5 px-2.5 font-bold text-center">
+                          {language === 'mr' ? 'सत्रे' : 'Sessions'}
+                        </th>
+                        <th className="py-2.5 px-2.5 font-bold text-center">MKMH Δ</th>
+                        <th className="py-2.5 px-2.5 font-bold text-center">MMAT Δ</th>
+                        <th className="py-2.5 px-2.5 font-bold text-center">MMET Δ</th>
+                        <th className="py-2.5 px-3 font-bold text-right">
+                          {language === 'mr' ? 'एकूण वाढ' : 'Overall Gain'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 bg-white">
+                      {schoolImpactRows.map((row) => {
+                        const fmtDelta = (d: number | null) =>
+                          d === null ? (
+                            <span className="text-slate-400">—</span>
+                          ) : (
+                            <span
+                              className={`font-bold ${
+                                d > 0
+                                  ? 'text-emerald-700'
+                                  : d < 0
+                                  ? 'text-rose-700'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {d > 0 ? `+${d}%` : `${d}%`}
+                            </span>
+                          );
+
+                        return (
+                          <tr
+                            key={row.school.id}
+                            onClick={() => setSelectedSchoolFilter(row.school.id)}
+                            className={`hover:bg-[#f0da9a]/20 transition-colors cursor-pointer ${
+                              selectedSchoolFilter === row.school.id ? 'bg-[#f0da9a]/30' : ''
+                            }`}
+                          >
+                            <td className="py-2.5 px-3 font-bold text-slate-900 max-w-[200px] truncate">
+                              {row.school.name}
+                            </td>
+                            <td className="py-2.5 px-2.5 text-slate-600 font-medium">
+                              {row.trainerName}
+                            </td>
+                            <td className="py-2.5 px-2.5 text-center font-bold text-slate-700">
+                              {row.studentCount}
+                            </td>
+                            <td className="py-2.5 px-2.5 text-center font-semibold text-slate-600">
+                              {row.sessionsDone}
+                            </td>
+                            <td className="py-2.5 px-2.5 text-center">{fmtDelta(row.mkmhDelta)}</td>
+                            <td className="py-2.5 px-2.5 text-center">{fmtDelta(row.mmatDelta)}</td>
+                            <td className="py-2.5 px-2.5 text-center">{fmtDelta(row.mmetDelta)}</td>
+                            <td className="py-2.5 px-3 text-right">
+                              {row.overallDelta === null ? (
+                                <span className="text-slate-400">—</span>
+                              ) : (
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                                    row.overallDelta > 0
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : row.overallDelta < 0
+                                      ? 'bg-rose-100 text-rose-800'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {row.overallDelta > 0
+                                    ? `+${row.overallDelta}%`
+                                    : `${row.overallDelta}%`}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
             {/* Student-by-Student Live Assessment Records Table */}
             <div className="mt-8">
@@ -766,7 +1150,7 @@ export const AdminDashboard: React.FC = () => {
                 <div className="flex items-center space-x-2">
                   <span className="text-xs text-slate-600 font-mono font-bold bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200">
                     {isTruncated
-                      ? `${displayedPairs.length} / ${filteredPairs.length} ${language === 'mr' ? 'नोंदी' : 'records'} (२ ${language === 'mr' ? 'विद्यार्थी' : 'students'})`
+                      ? `${displayedPairs.length} / ${filteredPairs.length} ${language === 'mr' ? 'नोंदी' : 'records'} (${visibleUniqueCount} ${language === 'mr' ? 'विद्यार्थी' : 'students'})`
                       : `${filteredPairs.length} ${language === 'mr' ? 'नोंदी' : 'records'} (${totalUniqueStudents} ${language === 'mr' ? 'विद्यार्थी' : 'students'})`}
                   </span>
                 </div>
@@ -936,38 +1320,50 @@ export const AdminDashboard: React.FC = () => {
                   </table>
                 </div>
 
-                {/* Show More / Show Less Students Pagination Control: Stays fixed, never scrolls horizontally */}
+                {/* Show More (5-by-5 batch) / Show Less Students Pagination Control */}
                 {totalUniqueStudents > 2 && (
                   <div className="p-3 bg-slate-50 border-t border-[#233d76]/20 flex flex-col sm:flex-row items-center justify-between gap-2">
                     <span className="text-xs text-slate-600 font-semibold">
                       {language === 'mr'
                         ? isTruncated
-                          ? `सध्या २ विद्यार्थ्यांच्या नोंदी दाखवत आहे (एकूण ${totalUniqueStudents} विद्यार्थ्यांपैकी)`
+                          ? `सध्या ${visibleUniqueCount} विद्यार्थ्यांच्या नोंदी दाखवत आहे (एकूण ${totalUniqueStudents} विद्यार्थ्यांपैकी)`
                           : `सर्व ${totalUniqueStudents} विद्यार्थ्यांच्या नोंदी दाखवत आहे (${filteredPairs.length} एकूण नोंदी)`
                         : isTruncated
-                        ? `Showing records for 2 of ${totalUniqueStudents} students`
+                        ? `Showing records for ${visibleUniqueCount} of ${totalUniqueStudents} students`
                         : `Showing all ${totalUniqueStudents} students (${filteredPairs.length} total records)`}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowAllStudents(!showAllStudents)}
-                      className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 bg-[#233d76] hover:bg-[#1b2f5c] text-white rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs shrink-0"
-                    >
-                      <span>
-                        {showAllStudents
-                          ? language === 'mr'
-                            ? 'कमी दाखवा (केवळ २ विद्यार्थी)'
-                            : 'Show Less (Only 2 Students)'
-                          : language === 'mr'
-                          ? `आणखी दाखवा (+${totalUniqueStudents - 2} विद्यार्थी)`
-                          : `Show More (+${totalUniqueStudents - 2} More Students)`}
-                      </span>
-                      {showAllStudents ? (
-                        <ChevronUp className="w-3.5 h-3.5 text-[#dfaf27]" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5 text-[#dfaf27]" />
+                    <div className="flex items-center gap-2 shrink-0">
+                      {visibleStudentsCount > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setVisibleStudentsCount(2)}
+                          className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-[#233d76] border border-slate-300 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                        >
+                          <span>{language === 'mr' ? 'कमी दाखवा (२)' : 'Show Less (2)'}</span>
+                          <ChevronUp className="w-3.5 h-3.5 text-[#233d76]" />
+                        </button>
                       )}
-                    </button>
+                      {isTruncated && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleStudentsCount((prev) => Math.min(totalUniqueStudents, prev + 5))
+                          }
+                          className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 bg-[#233d76] hover:bg-[#1b2f5c] text-white rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs"
+                        >
+                          <span>
+                            {(() => {
+                              const remaining = totalUniqueStudents - visibleUniqueCount;
+                              const batch = Math.min(5, remaining);
+                              return language === 'mr'
+                                ? `आणखी ${batch} दाखवा (${remaining} शिल्लक)`
+                                : `Show ${batch} More (${remaining} remaining)`;
+                            })()}
+                          </span>
+                          <ChevronDown className="w-3.5 h-3.5 text-[#dfaf27]" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

@@ -123,6 +123,22 @@ const normalizeDivision = (val: unknown): string => {
   return raw.toUpperCase();
 };
 
+/**
+ * Strips leading class/division prefixes from school names (e.g. "८ वी ब नारायणराव सणस विद्यालय" -> "नारायणराव सणस विद्यालय")
+ * so multiple divisions of the same school merge under one school record.
+ */
+export const cleanSchoolName = (rawVal: unknown): string => {
+  const raw = normalizeText(rawVal);
+  if (!raw) return '';
+  const stripped = raw
+    .replace(
+      /^(?:class\s*)?[०-९\d]{1,2}\s*(?:वी|th|st|nd|rd)?(?:\s*[-–—/]?\s*(?:[अ-ह]|[A-Za-z]))?\s*[-–—:]*\s+/i,
+      ''
+    )
+    .trim();
+  return stripped.length >= 3 ? stripped : raw;
+};
+
 export const normalizeLookupKey = (name: string, taluka?: string): string => {
   const cleanName = name.trim().toLowerCase().replace(/\s+/g, ' ');
   const cleanTaluka = (taluka || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -516,7 +532,7 @@ export function parseBulkUploadWorkbook(
     const rows = normalizeRows(schoolsSheet);
     rows.forEach((row, idx) => {
       const rowNum = idx + 2;
-      const name = normalizeText(row.school_name || row.name);
+      const name = cleanSchoolName(row.school_name || row.name);
       if (!name) return;
       const village = normalizeText(row.village) || normalizeText(row.taluka || row.tq) || 'Pune';
       const taluka = normalizeText(row.taluka || row.tq) || village;
@@ -540,7 +556,7 @@ export function parseBulkUploadWorkbook(
     const rows = normalizeRows(sessionsSheet);
     rows.forEach((row, idx) => {
       const rowNum = idx + 2;
-      const schoolName = normalizeText(row.school_name || row.name);
+      const schoolName = cleanSchoolName(row.school_name || row.name);
       if (!schoolName) return;
       const taluka = normalizeText(row.taluka || row.tq);
       const { standard, division } = parseClassAndDivision(
@@ -587,7 +603,7 @@ export function parseBulkUploadWorkbook(
 
     rows.forEach((row, idx) => {
       const rowNum = idx + 2;
-      const schoolName = normalizeText(row.school_name || row.name);
+      const schoolName = cleanSchoolName(row.school_name || row.name);
       const fullName = normalizeText(row.full_name || row.student_name || row.student);
       if (!schoolName && !fullName) return;
 

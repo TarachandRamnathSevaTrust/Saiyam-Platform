@@ -165,48 +165,26 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#f4f6fa] flex flex-col font-sans">
       <div id="app-top-sticky-bar" className="sticky top-0 z-40">
-        <Header />
+        <Header activeTab={activeTab} onNavigateTab={setActiveTab} />
 
-        {/* Desktop Navigation Sub-Header (Full Width & Clean Margins) */}
-        <div className="hidden sm:block bg-white border-b border-slate-200 shadow-2xs">
-          <div className="w-full max-w-[1650px] mx-auto px-4 sm:px-8 lg:px-10">
-            <div className="flex space-x-2 sm:space-x-4 overflow-x-auto py-2">
-              {isTrustAdmin ? (
-                <>
+        {/* Desktop Navigation Sub-Header (Hidden on Trust Dashboard so Trustees get a pure impact view) */}
+        {!(isTrustAdmin && activeTab === 'DASHBOARD') && (
+          <div className="hidden sm:block bg-white border-b border-slate-200 shadow-2xs">
+            <div className="w-full max-w-[1650px] mx-auto px-4 sm:px-8 lg:px-10">
+              <div className="flex space-x-2 sm:space-x-4 overflow-x-auto py-1.5">
+                {isTrustAdmin ? (
                   <button
                     onClick={() => setActiveTab('DASHBOARD')}
-                    className={`flex items-center space-x-2 py-2.5 px-5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${activeTab === 'DASHBOARD'
-                      ? 'bg-[#233d76] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
+                    className="flex items-center space-x-1.5 py-1.5 px-3 rounded-lg text-xs font-bold text-[#233d76] bg-slate-100 hover:bg-[#233d76] hover:text-white transition-all whitespace-nowrap cursor-pointer"
                   >
-                    <LayoutDashboard className="w-4 h-4 text-[#dfaf27]" />
-                    <span>{language === 'mr' ? 'विश्वस्त डॅशबोर्ड व विश्लेषण' : 'Trust Dashboard & Delta Engine'}</span>
+                    <LayoutDashboard className="w-3.5 h-3.5 text-[#dfaf27]" />
+                    <span>
+                      {language === 'mr'
+                        ? '← विश्वस्त डॅशबोर्डवर परत जा'
+                        : '← Back to Trust Dashboard'}
+                    </span>
                   </button>
-
-                  <button
-                    onClick={() => setActiveTab('GOVERNANCE')}
-                    className={`flex items-center space-x-2 py-2.5 px-5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${activeTab === 'GOVERNANCE'
-                      ? 'bg-[#233d76] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
-                  >
-                    <ShieldCheck className="w-4 h-4 text-[#dfaf27]" />
-                    <span>{language === 'mr' ? 'प्रशासन (संस्था व प्रशिक्षक)' : 'Governance (Orgs & Trainers)'}</span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab('SCHOOLS')}
-                    className={`flex items-center space-x-2 py-2.5 px-5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${activeTab === 'SCHOOLS'
-                      ? 'bg-[#233d76] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
-                  >
-                    <Building2 className="w-4 h-4 text-[#dfaf27]" />
-                    <span>{language === 'mr' ? 'शाळा व गठ्ठा पडताळणी' : 'Schools & Bundle Audit'}</span>
-                  </button>
-                </>
-              ) : isOrgCoordinator ? (
+                ) : isOrgCoordinator ? (
                 <>
                   <button
                     onClick={() => setActiveTab('NGO_PORTAL')}
@@ -291,10 +269,11 @@ export const App: React.FC = () => {
             </div>
           </div>
         </div>
+        )}
       </div>
 
       {/* Main Content Viewport: Full Width with Generous Margins & Safe Area Bottom */}
-      <main className="w-full max-w-[1650px] mx-auto px-3 sm:px-8 lg:px-10 py-4 sm:py-8 flex-1 pb-28 sm:pb-8">
+      <main className="w-full max-w-[1650px] mx-auto px-3 sm:px-8 lg:px-10 py-3 sm:py-5 flex-1 pb-28 sm:pb-8">
         {backendSyncError && (
           <div className="mb-4 bg-rose-50 border border-rose-200 rounded-2xl p-3.5 sm:p-4 text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
             <div className="flex items-start sm:items-center space-x-2.5 text-xs sm:text-sm font-semibold">
@@ -429,36 +408,10 @@ export const App: React.FC = () => {
         </Suspense>
       </main>
 
-      {/* Mobile Bottom Navigation Bar (Always Visible on Mobile for Rapid One-Tap Navigation) */}
+      {/* Mobile Bottom Navigation Bar (Coordinator & Field Trainer only; Trust Admin navigates via top ☰ menu) */}
+      {!isTrustAdmin && (
       <div className="sm:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30 shadow-xl pb-[max(env(safe-area-inset-bottom),6px)]">
-        {isTrustAdmin ? (
-          <div className="grid grid-cols-3 h-15">
-            <button
-              onClick={() => setActiveTab('DASHBOARD')}
-              className={`flex flex-col items-center justify-center space-y-1 cursor-pointer transition-colors ${activeTab === 'DASHBOARD' ? 'text-[#233d76] font-extrabold' : 'text-slate-500'
-                }`}
-            >
-              <LayoutDashboard className={`w-5 h-5 ${activeTab === 'DASHBOARD' ? 'text-[#233d76]' : 'text-slate-400'}`} />
-              <span className="text-[10px] tracking-tight">{language === 'mr' ? 'डॅशबोर्ड' : 'Dashboard'}</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('GOVERNANCE')}
-              className={`flex flex-col items-center justify-center space-y-1 cursor-pointer transition-colors ${activeTab === 'GOVERNANCE' ? 'text-[#233d76] font-extrabold' : 'text-slate-500'
-                }`}
-            >
-              <ShieldCheck className={`w-5 h-5 ${activeTab === 'GOVERNANCE' ? 'text-[#233d76]' : 'text-slate-400'}`} />
-              <span className="text-[10px] tracking-tight">{language === 'mr' ? 'प्रशासन' : 'Admin'}</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('SCHOOLS')}
-              className={`flex flex-col items-center justify-center space-y-1 cursor-pointer transition-colors ${activeTab === 'SCHOOLS' ? 'text-[#233d76] font-extrabold' : 'text-slate-500'
-                }`}
-            >
-              <Building2 className={`w-5 h-5 ${activeTab === 'SCHOOLS' ? 'text-[#233d76]' : 'text-slate-400'}`} />
-              <span className="text-[10px] tracking-tight">{language === 'mr' ? 'शाळा' : 'Schools'}</span>
-            </button>
-          </div>
-        ) : isOrgCoordinator ? (
+        {isOrgCoordinator ? (
           <div className="grid grid-cols-2 h-15">
             <button
               onClick={() => setActiveTab('NGO_PORTAL')}
@@ -514,6 +467,7 @@ export const App: React.FC = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* Desktop Footer */}
       <footer className="hidden sm:block bg-white border-t border-slate-200 py-6 mt-12 text-center text-xs text-slate-500">

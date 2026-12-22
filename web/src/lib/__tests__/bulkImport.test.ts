@@ -149,6 +149,7 @@ describe('bulkImport parser', () => {
     assert.equal(parsed.errors.length, 0);
     assert.equal(parsed.students.length, 1);
     const st = parsed.students[0];
+    assert.equal(st.schoolName, 'नारायणराव सणस विद्यालय');
     assert.equal(st.bundleSequenceNo, 1);
     assert.equal(st.standard, '8');
     assert.equal(st.division, 'B');
