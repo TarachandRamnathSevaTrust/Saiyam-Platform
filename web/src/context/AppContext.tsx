@@ -22,7 +22,7 @@ import {
 } from '@saiyam/shared';
 import { apiService } from '../lib/api';
 import { getCurrentFinancialYear, getAvailableFinancialYears } from '../lib/formatters';
-import { clearSupabaseAuthStorage, normalizeOrgCode } from '../lib/security';
+import { clearSupabaseAuthStorage, isValidUuid, normalizeOrgCode } from '../lib/security';
 import { INITIAL_QUESTIONS } from '@saiyam/shared';
 
 interface AppContextType {
@@ -62,7 +62,9 @@ interface AppContextType {
   schools: School[];
   selectedSchool: School | null;
   setSelectedSchool: (school: School | null) => void;
-  addSchool: (schoolData: Omit<School, 'id' | 'createdAt'>) => School;
+  addSchool: (
+    schoolData: Omit<School, 'id' | 'createdAt'>
+  ) => Promise<{ ok: boolean; school?: School; error?: string }>;
   students: Student[];
   addStudent: (studentData: Omit<Student, 'id' | 'createdAt'>) => Student;
   updateStudent: (id: string, updates: Partial<Student>) => void;
@@ -1040,9 +1042,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const addSchool = (schoolData: Omit<School, 'id' | 'createdAt'>): School => {
+  const addSchool = async (
+    schoolData: Omit<School, 'id' | 'createdAt'>
+  ): Promise<{ ok: boolean; school?: School; error?: string }> => {
     const assignedTrainerId =
-      schoolData.assignedTrainerId || (currentUser.role === 'FIELD_TRAINER' ? currentUser.id : undefined);
+      schoolData.assignedTrainerId ||
+      (currentUser.role === 'FIELD_TRAINER' ? currentUser.authUserId || currentUser.id : undefined);
     const assignedTrainerName =
       schoolData.assignedTrainerName || (currentUser.role === 'FIELD_TRAINER' ? currentUser.fullName : undefined);
     const resolvedOrgCode = normalizeOrgCode(schoolData.organizationCode || currentUser.organizationCode) || 'TRST_DIRECT';
@@ -1055,45 +1060,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       organizationCode: resolvedOrgCode,
     };
 
-    const tempId = `sch-${Date.now()}`;
     const targetSchoolFY =
       resolvedSchoolData.financialYear && resolvedSchoolData.financialYear !== 'ALL'
         ? resolvedSchoolData.financialYear
         : activeWriteFY;
+
+    if (!currentUser.role) {
+      return { ok: false, error: 'Unauthorized: missing active role.' };
+    }
+
+    if (apiService.isConnected()) {
+      const res = await apiService.createSchoolDetailed({
+        ...resolvedSchoolData,
+        financialYear: targetSchoolFY,
+      });
+      if (!res.school) {
+        return {
+          ok: false,
+          error: res.error || 'Failed to save school to Supabase.',
+        };
+      }
+      const finalSchool: School = {
+        ...res.school,
+        assignedTrainerId: res.school.assignedTrainerId || assignedTrainerId,
+        assignedTrainerName: res.school.assignedTrainerName || assignedTrainerName,
+        totalStudentsCount: 0,
+        completedSessionsCount: 0,
+      };
+      setSchools((prev) => [finalSchool, ...prev]);
+      setSelectedSchool(finalSchool);
+      return { ok: true, school: finalSchool };
+    }
+
     const newSchool: School = {
       ...resolvedSchoolData,
       financialYear: targetSchoolFY,
-      id: tempId,
+      id: `sch-${Date.now()}`,
       createdAt: new Date().toISOString().split('T')[0],
       totalStudentsCount: 0,
       completedSessionsCount: 0,
     };
-    if (!currentUser.role) return newSchool;
     setSchools((prev) => [newSchool, ...prev]);
     setSelectedSchool(newSchool);
-
-    if (apiService.isConnected()) {
-      apiService
-        .createSchool({ ...resolvedSchoolData, financialYear: targetSchoolFY })
-        .then((persistedSchool) => {
-          if (persistedSchool) {
-            const finalSchool: School = {
-              ...persistedSchool,
-              assignedTrainerId: persistedSchool.assignedTrainerId || assignedTrainerId,
-              assignedTrainerName: persistedSchool.assignedTrainerName || assignedTrainerName,
-            };
-            setSchools((prev) =>
-              prev.map((s) => (s.id === tempId ? finalSchool : s))
-            );
-            setSelectedSchool((prev) => (prev?.id === tempId ? finalSchool : prev));
-          }
-        })
-        .catch((err) => {
-          console.warn('Failed to sync new school to Supabase:', err);
-        });
-    }
-
-    return newSchool;
+    return { ok: true, school: newSchool };
   };
 
   const addStudent = (studentData: Omit<Student, 'id' | 'createdAt'>): Student => {
@@ -1121,6 +1130,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return newStudent;
     }
     setStudents((prev) => [...prev, newStudent]);
+    setSchools((prev) =>
+      prev.map((s) =>
+        s.id === resolvedSchoolId
+          ? { ...s, totalStudentsCount: (s.totalStudentsCount ?? 0) + 1 }
+          : s
+      )
+    );
+    setSelectedSchool((prev) =>
+      prev && prev.id === resolvedSchoolId
+        ? { ...prev, totalStudentsCount: (prev.totalStudentsCount ?? 0) + 1 }
+        : prev
+    );
 
     // Create initial pairs for all 3 papers (MKMH, MMAT, ERT)
     const newPairs: StudentAssessmentPair[] = (['MKMH', 'MMAT', 'ERT'] as PaperType[]).map((pType) => ({
@@ -1195,8 +1216,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteStudent = (id: string) => {
     if (currentUser.role !== 'FIELD_TRAINER' && currentUser.role !== 'HEAD_TRAINER') return;
+    const targetStudent = students.find((s) => s.id === id);
     setStudents((prev) => prev.filter((s) => s.id !== id));
     setAssessmentPairs((prev) => prev.filter((p) => p.studentId !== id));
+    if (targetStudent) {
+      setSchools((prev) =>
+        prev.map((s) =>
+          s.id === targetStudent.schoolId
+            ? { ...s, totalStudentsCount: Math.max(0, (s.totalStudentsCount ?? 1) - 1) }
+            : s
+        )
+      );
+      setSelectedSchool((prev) =>
+        prev && prev.id === targetStudent.schoolId
+          ? { ...prev, totalStudentsCount: Math.max(0, (prev.totalStudentsCount ?? 1) - 1) }
+          : prev
+      );
+    }
 
     if (apiService.isConnected()) {
       apiService.deleteStudent(id).catch((err) => {
@@ -1384,8 +1420,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (apiService.isConnected()) {
       try {
+        let resolvedSchoolId = logData.schoolId;
+        if (!isValidUuid(resolvedSchoolId)) {
+          const tempSchool =
+            schools.find((s) => s.id === logData.schoolId) ||
+            (selectedSchool?.id === logData.schoolId ? selectedSchool : undefined);
+          if (tempSchool) {
+            const backendSchools = await apiService.getSchools();
+            const matched = backendSchools?.find(
+              (bs) =>
+                bs.name.trim().toLowerCase() === tempSchool.name.trim().toLowerCase() &&
+                bs.taluka.trim().toLowerCase() === tempSchool.taluka.trim().toLowerCase() &&
+                (bs.financialYear || activeWriteFY) === (tempSchool.financialYear || targetFY)
+            );
+            const persisted =
+              matched ||
+              (await apiService.createSchool({
+                ...tempSchool,
+                financialYear: tempSchool.financialYear || targetFY,
+              }));
+            if (persisted && isValidUuid(persisted.id)) {
+              resolvedSchoolId = persisted.id;
+              setSchools((prev) =>
+                prev.map((s) => (s.id === tempSchool.id ? { ...s, id: persisted.id } : s))
+              );
+              setSelectedSchool((prev) =>
+                prev && prev.id === tempSchool.id ? { ...prev, id: persisted.id } : prev
+              );
+              setSessionLogs((prev) =>
+                prev.map((l) =>
+                  l.schoolId === tempSchool.id ? { ...l, schoolId: persisted.id } : l
+                )
+              );
+            }
+          }
+        }
+
+        if (!isValidUuid(resolvedSchoolId)) {
+          return {
+            ok: false,
+            error:
+              'School is still syncing to the database. Please wait a moment and try saving again.',
+          };
+        }
+
         const saved = await apiService.createSessionLog({
           ...logData,
+          schoolId: resolvedSchoolId,
           standard: targetStd,
           division: targetDiv,
           financialYear: targetFY,

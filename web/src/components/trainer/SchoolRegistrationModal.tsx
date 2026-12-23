@@ -22,31 +22,52 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
   const [programStartDate, setProgramStartDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [representativeName, setRepresentativeName] = useState('');
   const [representativeContact, setRepresentativeContact] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
+    setErrorMsg(null);
     if (!name.trim() || !representativeName.trim()) {
-      alert(language === 'mr' ? 'कृपया सर्व आवश्यक माहिती भरा.' : 'Please fill all required fields.');
+      setErrorMsg(
+        language === 'mr' ? 'कृपया सर्व आवश्यक माहिती भरा.' : 'Please fill all required fields.'
+      );
       return;
     }
 
-    addSchool({
+    setIsSaving(true);
+    const res = await addSchool({
       name: name.trim(),
       financialYear: financialYear === 'ALL' ? undefined : financialYear,
       organizationCode,
-      village: village.trim(),
-      taluka: taluka.trim(),
-      district: district.trim(),
-      pinCode: pinCode.trim(),
+      village: village.trim() || taluka.trim() || 'Pune',
+      taluka: taluka.trim() || village.trim() || 'Pune',
+      district: district.trim() || taluka.trim() || 'Pune',
+      pinCode: pinCode.trim() || '411030',
       programStartDate,
       representativeName: representativeName.trim(),
       representativeContact: representativeContact.trim(),
-      assignedTrainerId: currentUser.id,
+      assignedTrainerId: currentUser.authUserId || currentUser.id,
       assignedTrainerName: currentUser.fullName,
     });
+    setIsSaving(false);
 
+    if (!res.ok) {
+      setErrorMsg(
+        res.error ||
+          (language === 'mr'
+            ? 'शाळा डेटाबेसमध्ये सेव्ह करताना त्रुटी आली.'
+            : 'Failed to save school in database.')
+      );
+      return;
+    }
+
+    setName('');
+    setRepresentativeName('');
+    setRepresentativeContact('');
     onClose();
   };
 
@@ -245,21 +266,37 @@ export const SchoolRegistrationModal: React.FC<Props> = ({ isOpen, onClose }) =>
             />
           </div>
 
+          {errorMsg && (
+            <div className="bg-rose-50 border border-rose-300 text-rose-800 rounded-xl p-3 text-xs font-bold">
+              {errorMsg}
+            </div>
+          )}
+
           {/* Action Buttons */}
           <div className="pt-4 flex items-center justify-end space-x-3 border-t border-slate-100">
             <button
               type="button"
+              disabled={isSaving}
               onClick={onClose}
-              className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+              className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
             >
               {language === 'mr' ? 'रद्द करा' : 'Cancel'}
             </button>
             <button
               type="submit"
-              className="flex items-center space-x-2 bg-[#233d76] hover:bg-[#1b2f5c] text-white font-bold text-xs px-5 py-2.5 rounded-xl shadow-xs transition-colors cursor-pointer"
+              disabled={isSaving}
+              className="flex items-center space-x-2 bg-[#233d76] hover:bg-[#1b2f5c] text-white font-bold text-xs px-5 py-2.5 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-60"
             >
               <Save className="w-4 h-4 text-[#dfaf27]" />
-              <span>{language === 'mr' ? 'सेव्ह करा' : 'Save School'}</span>
+              <span>
+                {isSaving
+                  ? language === 'mr'
+                    ? 'सेव्ह होत आहे...'
+                    : 'Saving...'
+                  : language === 'mr'
+                  ? 'सेव्ह करा'
+                  : 'Save School'}
+              </span>
             </button>
           </div>
         </form>

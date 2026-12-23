@@ -758,21 +758,103 @@ export const apiService = {
     }
   },
 
-  async createSchool(school: Omit<School, 'id' | 'createdAt'>): Promise<School | null> {
-    if (!supabase) return null;
+  async createSchoolDetailed(
+    school: Omit<School, 'id' | 'createdAt'>
+  ): Promise<{ school: School | null; error?: string }> {
+    if (!supabase) return { school: null, error: 'Supabase not connected.' };
     try {
-      const insertPayload: Record<string, any> = {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session) {
+        return {
+          school: null,
+          error: 'Your login session expired. Please sign out and sign in again.',
+        };
+      }
+
+      // 1. Try atomic SECURITY DEFINER RPC first (bypasses RLS/RETURNING conflicts)
+      const { data: rpcSchool, error: rpcError } = await supabase.rpc(
+        'create_school_for_trainer',
+        {
+          p_name: school.name,
+          p_village: school.village,
+          p_taluka: school.taluka,
+          p_district: school.district,
+          p_pin_code: school.pinCode || '411001',
+          p_program_start_date: school.programStartDate,
+          p_representative_name: school.representativeName,
+          p_representative_contact: school.representativeContact || null,
+          p_financial_year: school.financialYear || getCurrentFinancialYear(),
+          p_organization_id: isValidUuid(school.organizationId) ? school.organizationId : null,
+          p_organization_code: normalizeOrgCode(school.organizationCode) || 'TRST_DIRECT',
+          p_assigned_trainer_id: isValidUuid(school.assignedTrainerId)
+            ? school.assignedTrainerId
+            : null,
+        }
+      );
+
+      if (!rpcError && rpcSchool) {
+        const data = rpcSchool as Record<string, unknown>;
+        return {
+          school: {
+            id: String(data.id),
+            financialYear:
+              String(data.financial_year || school.financialYear || getCurrentFinancialYear()),
+            organizationId: data.organization_id ? String(data.organization_id) : school.organizationId,
+            organizationCode:
+              normalizeOrgCode(data.organization_code ? String(data.organization_code) : undefined) ||
+              normalizeOrgCode(school.organizationCode) ||
+              'TRST_DIRECT',
+            name: String(data.name),
+            village: String(data.village),
+            taluka: String(data.taluka),
+            district: String(data.district),
+            pinCode: String(data.pin_code || '411001'),
+            programStartDate: String(data.program_start_date),
+            representativeName: String(data.representative_name),
+            representativeContact: data.representative_contact
+              ? String(data.representative_contact)
+              : undefined,
+            assignedTrainerId: data.assigned_trainer_id
+              ? String(data.assigned_trainer_id)
+              : undefined,
+            createdAt: String(data.created_at || new Date().toISOString()),
+          },
+        };
+      }
+
+      if (rpcError) {
+        const rpcMsg = rpcError.message || '';
+        const isMissingRpc =
+          rpcError.code === 'PGRST202' ||
+          rpcMsg.toLowerCase().includes('could not find the function') ||
+          rpcMsg.toLowerCase().includes('does not exist');
+        if (!isMissingRpc) {
+          if (rpcError.code === '23505') {
+            return {
+              school: null,
+              error:
+                'A school with this name and taluka is already registered in this Financial Year.',
+            };
+          }
+          return { school: null, error: rpcMsg };
+        }
+      }
+
+      // 2. Fallback to direct table INSERT if RPC is not installed yet
+      const insertPayload: Record<string, unknown> = {
         financial_year: school.financialYear || getCurrentFinancialYear(),
         organization_code: normalizeOrgCode(school.organizationCode) || 'TRST_DIRECT',
         name: school.name,
         village: school.village,
         taluka: school.taluka,
         district: school.district,
-        pin_code: school.pinCode,
+        pin_code: school.pinCode || '411001',
         program_start_date: school.programStartDate,
         representative_name: school.representativeName,
-        representative_contact: school.representativeContact,
-        assigned_trainer_id: school.assignedTrainerId,
+        representative_contact: school.representativeContact || null,
+        assigned_trainer_id: isValidUuid(school.assignedTrainerId)
+          ? school.assignedTrainerId
+          : null,
       };
       if (isValidUuid(school.organizationId)) {
         insertPayload.organization_id = school.organizationId;
@@ -784,27 +866,48 @@ export const apiService = {
         .select()
         .single();
 
-      if (error) throw error;
+      if (error) {
+        const msg = error.message || 'Database rejected school registration.';
+        if (error.code === '23505') {
+          return {
+            school: null,
+            error: 'A school with this name and taluka is already registered in this Financial Year.',
+          };
+        }
+        return { school: null, error: msg };
+      }
+
       return {
-        id: data.id,
-        financialYear: data.financial_year || school.financialYear || getCurrentFinancialYear(),
-        organizationId: data.organization_id || school.organizationId,
-        organizationCode: normalizeOrgCode(data.organization_code) || normalizeOrgCode(school.organizationCode) || 'TRST_DIRECT',
-        name: data.name,
-        village: data.village,
-        taluka: data.taluka,
-        district: data.district,
-        pinCode: data.pin_code,
-        programStartDate: data.program_start_date,
-        representativeName: data.representative_name,
-        representativeContact: data.representative_contact,
-        assignedTrainerId: data.assigned_trainer_id,
-        createdAt: data.created_at,
+        school: {
+          id: data.id,
+          financialYear: data.financial_year || school.financialYear || getCurrentFinancialYear(),
+          organizationId: data.organization_id || school.organizationId,
+          organizationCode:
+            normalizeOrgCode(data.organization_code) ||
+            normalizeOrgCode(school.organizationCode) ||
+            'TRST_DIRECT',
+          name: data.name,
+          village: data.village,
+          taluka: data.taluka,
+          district: data.district,
+          pinCode: data.pin_code,
+          programStartDate: data.program_start_date,
+          representativeName: data.representative_name,
+          representativeContact: data.representative_contact,
+          assignedTrainerId: data.assigned_trainer_id,
+          createdAt: data.created_at,
+        },
       };
-    } catch (err) {
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to save school in Supabase.';
       console.warn('Supabase insert school error:', err);
-      return null;
+      return { school: null, error: msg };
     }
+  },
+
+  async createSchool(school: Omit<School, 'id' | 'createdAt'>): Promise<School | null> {
+    const res = await this.createSchoolDetailed(school);
+    return res.school;
   },
 
   async updateSchool(schoolId: string, updates: Partial<School>): Promise<boolean> {
