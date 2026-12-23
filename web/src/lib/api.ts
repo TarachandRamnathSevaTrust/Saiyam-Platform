@@ -1299,24 +1299,29 @@ export const apiService = {
         return { ok: true, deletedCount: 0 };
       }
 
-      let deleteQuery = supabase
-        .from('assessments')
-        .delete()
-        .in('student_id', studentIds)
-        .select('id');
+      let totalDeleted = 0;
+      const CHUNK_SIZE = 40;
+      for (let i = 0; i < studentIds.length; i += CHUNK_SIZE) {
+        const chunk = studentIds.slice(i, i + CHUNK_SIZE);
+        let deleteQuery = supabase
+          .from('assessments')
+          .delete()
+          .in('student_id', chunk);
 
-      if (params.paperType !== 'ALL') {
-        deleteQuery = deleteQuery.eq('paper_type', params.paperType);
+        if (params.paperType !== 'ALL') {
+          deleteQuery = deleteQuery.eq('paper_type', params.paperType);
+        }
+
+        if (params.phase !== 'BOTH') {
+          deleteQuery = deleteQuery.eq('phase', params.phase);
+        }
+
+        const { data: deletedRows, error: deleteErr } = await deleteQuery.select('id');
+        if (deleteErr) throw deleteErr;
+        totalDeleted += (deletedRows || []).length;
       }
 
-      if (params.phase !== 'BOTH') {
-        deleteQuery = deleteQuery.eq('phase', params.phase);
-      }
-
-      const { data: deletedRows, error: deleteErr } = await deleteQuery;
-      if (deleteErr) throw deleteErr;
-
-      return { ok: true, deletedCount: (deletedRows || []).length };
+      return { ok: true, deletedCount: totalDeleted };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to delete paper assessments.';
       console.warn('Supabase deleteAssessmentsByScope error:', err);
