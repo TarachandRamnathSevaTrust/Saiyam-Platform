@@ -23,6 +23,7 @@ import {
 import { apiService } from '../lib/api';
 import { getCurrentFinancialYear, getAvailableFinancialYears } from '../lib/formatters';
 import { clearSupabaseAuthStorage, isValidUuid, normalizeOrgCode } from '../lib/security';
+import { getScopedSchoolsForUser } from '../lib/userGuards';
 import { INITIAL_QUESTIONS } from '@saiyam/shared';
 
 const safeSetLocalStorage = (key: string, value: string): void => {
@@ -364,6 +365,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const activeWriteFY =
     effectiveFinancialYear === 'ALL' ? currentDefaultFY : effectiveFinancialYear;
 
+  const hydrationInFlightRef = useRef<Promise<void> | null>(null);
+
   // Auto-hydrate from Supabase PostgreSQL backend
   const hydrateFromBackend = useCallback(async () => {
     if (isSigningOutRef.current) return;
@@ -371,176 +374,253 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setBackendSyncError('Supabase connection is not configured in this build.');
       return;
     }
+    if (hydrationInFlightRef.current) {
+      return hydrationInFlightRef.current;
+    }
 
-    setIsSyncing(true);
-    setBackendSyncError(null);
-    try {
-      // 1. Authenticate & cryptographically verify active session with Supabase Auth
-      const activeAuthUser = await apiService.getCurrentSessionUser();
-      if (isSigningOutRef.current) return;
-      if (!activeAuthUser) {
-        clearLocalSessionState();
-        return;
-      }
-
-      setCurrentUser(activeAuthUser);
-      setIsLoggedIn(true);
-      localStorage.setItem('saiyam_logged_in_v10', 'true');
-      localStorage.setItem('saiyam_user_v10', JSON.stringify(activeAuthUser));
-
-      const [
-        backendOrgs,
-        backendSchools,
-        backendLogs,
-        backendProfiles,
-        backendStudents,
-        backendModules,
-        backendSessions,
-        backendQuestions,
-        backendAssessments,
-        backendSchoolDocs,
-        backendBundleAudits,
-      ] = await Promise.all([
-        apiService.getOrganizations(),
-        apiService.getSchools(),
-        apiService.getSessionLogs(),
-        apiService.getProfiles(),
-        apiService.getAllStudents(),
-        apiService.getCurriculumModules(),
-        apiService.getCurriculumSessions(),
-        apiService.getQuestions(),
-        apiService.getAllAssessmentsWithResponses(),
-        apiService.getAllSchoolDocumentsSummary(),
-        apiService.getBundleAudits(),
-      ]);
-
-      if (isSigningOutRef.current) return;
-
-      const failedFeeds: string[] = [];
-      if (backendOrgs === null) failedFeeds.push('organizations');
-      if (backendSchools === null) failedFeeds.push('schools');
-      if (backendLogs === null) failedFeeds.push('session_logs');
-      if (backendProfiles === null) failedFeeds.push('profiles');
-      if (backendStudents === null) failedFeeds.push('students');
-      if (backendAssessments === null) failedFeeds.push('assessments');
-      if (backendSchoolDocs === null) failedFeeds.push('school_documents');
-
-      if (failedFeeds.length > 0) {
-        setBackendSyncError(
-          `Could not load live database records (${failedFeeds.join(', ')}). Check internet connectivity or Supabase RLS policies.`
-        );
-      }
-
-      if (backendProfiles !== null) {
-        setUsers(backendProfiles);
-      }
-
-      if (backendOrgs !== null) {
-        setOrganizations(backendOrgs);
-      }
-
-      // Enrich active user profile with organizationId/organizationCode from profiles & organizations
-      setCurrentUser((prev) => {
-        if (!prev || !prev.id) return prev;
-        const matchedProfile = (backendProfiles || []).find(
-          (u) => u.id === prev.id || u.email.toLowerCase() === prev.email.toLowerCase()
-        );
-        const baseUser = matchedProfile || prev;
-        const orgList = backendOrgs || [];
-        const matchedOrg = orgList.find(
-          (o) =>
-            (baseUser.organizationId && o.id === baseUser.organizationId) ||
-            (baseUser.organizationCode &&
-              normalizeOrgCode(o.code) === normalizeOrgCode(baseUser.organizationCode)) ||
-            o.coordinatorUserId === baseUser.id ||
-            (baseUser.authUserId && o.coordinatorUserId === baseUser.authUserId) ||
-            (o.coordinatorEmail &&
-              baseUser.email &&
-              o.coordinatorEmail.trim().toLowerCase() === baseUser.email.trim().toLowerCase())
-        );
-
-        if (matchedOrg) {
-          return {
-            ...baseUser,
-            organizationId: baseUser.organizationId || matchedOrg.id,
-            organizationCode: baseUser.organizationCode
-              ? normalizeOrgCode(baseUser.organizationCode)
-              : normalizeOrgCode(matchedOrg.code),
-          };
+    const run = (async () => {
+      setIsSyncing(true);
+      setBackendSyncError(null);
+      try {
+        // 1. Authenticate & cryptographically verify active session with Supabase Auth
+        const activeAuthUser = await apiService.getCurrentSessionUser();
+        if (isSigningOutRef.current) return;
+        if (!activeAuthUser) {
+          clearLocalSessionState();
+          return;
         }
-        return baseUser.organizationCode
-          ? { ...baseUser, organizationCode: normalizeOrgCode(baseUser.organizationCode) }
-          : baseUser;
-      });
 
-      if (backendSchools !== null) {
-        const resolvedSchools = backendSchools.map((s) => {
-          const schoolLogs = (backendLogs || []).filter((l) => l.schoolId === s.id);
-          const dynamicSessionsCount = new Set(schoolLogs.map((l) => l.sessionNumber)).size;
-          const updated = {
-            ...s,
-            completedSessionsCount: dynamicSessionsCount,
-          };
-          if (!s.assignedTrainerId) {
-            const matchedByName = (backendProfiles || []).find(
-              (p) => p.role === 'FIELD_TRAINER' && p.fullName?.trim().toLowerCase() === (s.assignedTrainerName || '').trim().toLowerCase()
-            );
-            if (matchedByName) {
-              return {
-                ...updated,
-                assignedTrainerId: matchedByName.id,
-                assignedTrainerName: matchedByName.fullName,
-              };
-            }
-            const orgTrainers = (backendProfiles || []).filter(
-              (p) => p.role === 'FIELD_TRAINER' && (!s.organizationCode || p.organizationCode === s.organizationCode)
-            );
-            if (orgTrainers.length === 1) {
-              return {
-                ...updated,
-                assignedTrainerId: orgTrainers[0].id,
-                assignedTrainerName: orgTrainers[0].fullName,
-              };
-            }
-          } else if (!s.assignedTrainerName) {
-            const tr = (backendProfiles || []).find((p) => p.id === s.assignedTrainerId);
-            if (tr) {
-              return { ...updated, assignedTrainerName: tr.fullName };
-            }
+        setCurrentUser(activeAuthUser);
+        setIsLoggedIn(true);
+        safeSetLocalStorage('saiyam_logged_in_v10', 'true');
+        safeSetLocalStorage('saiyam_user_v10', JSON.stringify(activeAuthUser));
+
+        // Stage 1A + Stage 1B launch in parallel; Stage 1A (orgs, schools, profiles) applies
+        // immediately (~200ms) so schools & dashboard shell render without waiting on session logs or assessments.
+        const stage1APromise = Promise.all([
+          apiService.getOrganizations(),
+          apiService.getSchools(),
+          apiService.getProfiles(),
+        ]);
+
+        const stage1BPromise = Promise.all([
+          apiService.getSessionLogs(undefined, false),
+          apiService.getAllSchoolDocumentsSummary(),
+          apiService.getCurriculumModules(),
+          apiService.getCurriculumSessions(),
+          apiService.getQuestions(),
+          apiService.getBundleAudits(),
+        ]);
+
+        const [backendOrgs, backendSchools, backendProfiles] = await stage1APromise;
+
+        if (isSigningOutRef.current) return;
+
+        const failedFeeds: string[] = [];
+        if (backendOrgs === null) failedFeeds.push('organizations');
+        if (backendSchools === null) failedFeeds.push('schools');
+        if (backendProfiles === null) failedFeeds.push('profiles');
+
+        if (backendProfiles !== null) {
+          setUsers(backendProfiles);
+        }
+
+        if (backendOrgs !== null) {
+          setOrganizations(backendOrgs);
+        }
+
+        // Resolve active user profile synchronously so Stage 2 can scope queries strictly to this user's schools
+        const enrichUserProfile = (prev: UserProfile): UserProfile => {
+          const matchedProfile = (backendProfiles || []).find(
+            (u) => u.id === prev.id || u.email.toLowerCase() === prev.email.toLowerCase()
+          );
+          const baseUser = matchedProfile || prev;
+          const orgList = backendOrgs || [];
+          const matchedOrg = orgList.find(
+            (o) =>
+              (baseUser.organizationId && o.id === baseUser.organizationId) ||
+              (baseUser.organizationCode &&
+                normalizeOrgCode(o.code) === normalizeOrgCode(baseUser.organizationCode)) ||
+              o.coordinatorUserId === baseUser.id ||
+              (baseUser.authUserId && o.coordinatorUserId === baseUser.authUserId) ||
+              (o.coordinatorEmail &&
+                baseUser.email &&
+                o.coordinatorEmail.trim().toLowerCase() === baseUser.email.trim().toLowerCase())
+          );
+
+          if (matchedOrg) {
+            return {
+              ...baseUser,
+              organizationId: baseUser.organizationId || matchedOrg.id,
+              organizationCode: baseUser.organizationCode
+                ? normalizeOrgCode(baseUser.organizationCode)
+                : normalizeOrgCode(matchedOrg.code),
+            };
           }
-          return updated;
-        });
-        setSchools(resolvedSchools);
-        if (resolvedSchools.length === 0) {
-          setSelectedSchool(null);
-        } else {
-          setSelectedSchool((prev) => {
-            if (!prev) return resolvedSchools[0];
-            const matched = resolvedSchools.find(
-              (s) =>
-                s.id === prev.id ||
-                s.name.trim().toLowerCase() === prev.name.trim().toLowerCase()
-            );
-            return matched || resolvedSchools[0];
-          });
-        }
-      }
+          return baseUser.organizationCode
+            ? { ...baseUser, organizationCode: normalizeOrgCode(baseUser.organizationCode) }
+            : baseUser;
+        };
 
-      if (backendStudents !== null) {
+        const resolvedUser = enrichUserProfile(activeAuthUser);
+        setCurrentUser((prev) => (prev && prev.id ? enrichUserProfile(prev) : resolvedUser));
+
+        const resolveSchoolsWithLogs = (schoolsList: School[], logsList: SessionLog[]): School[] =>
+          schoolsList.map((s) => {
+            const schoolLogs = logsList.filter((l) => l.schoolId === s.id);
+            const dynamicSessionsCount = new Set(schoolLogs.map((l) => l.sessionNumber)).size;
+            const updated = {
+              ...s,
+              completedSessionsCount: dynamicSessionsCount,
+            };
+            if (!s.assignedTrainerId) {
+              const matchedByName = (backendProfiles || []).find(
+                (p) => p.role === 'FIELD_TRAINER' && p.fullName?.trim().toLowerCase() === (s.assignedTrainerName || '').trim().toLowerCase()
+              );
+              if (matchedByName) {
+                return {
+                  ...updated,
+                  assignedTrainerId: matchedByName.id,
+                  assignedTrainerName: matchedByName.fullName,
+                };
+              }
+              const orgTrainers = (backendProfiles || []).filter(
+                (p) => p.role === 'FIELD_TRAINER' && (!s.organizationCode || p.organizationCode === s.organizationCode)
+              );
+              if (orgTrainers.length === 1) {
+                return {
+                  ...updated,
+                  assignedTrainerId: orgTrainers[0].id,
+                  assignedTrainerName: orgTrainers[0].fullName,
+                };
+              }
+            } else if (!s.assignedTrainerName) {
+              const tr = (backendProfiles || []).find((p) => p.id === s.assignedTrainerId);
+              if (tr) {
+                return { ...updated, assignedTrainerName: tr.fullName };
+              }
+            }
+            return updated;
+          });
+
+        let resolvedSchools: School[] = [];
+        if (backendSchools !== null) {
+          resolvedSchools = resolveSchoolsWithLogs(backendSchools, []);
+          setSchools(resolvedSchools);
+          if (resolvedSchools.length === 0) {
+            setSelectedSchool(null);
+          } else {
+            setSelectedSchool((prev) => {
+              if (!prev) return resolvedSchools[0];
+              const matched = resolvedSchools.find(
+                (s) =>
+                  s.id === prev.id ||
+                  s.name.trim().toLowerCase() === prev.name.trim().toLowerCase()
+              );
+              return matched || resolvedSchools[0];
+            });
+          }
+        }
+
+        // Stage 1B: Apply lightweight session logs (without base64 photo URLs), docs, and curriculum
+        const [
+          backendLogs,
+          backendSchoolDocs,
+          backendModules,
+          backendSessions,
+          backendQuestions,
+          backendBundleAudits,
+        ] = await stage1BPromise;
+
+        if (isSigningOutRef.current) return;
+
+        if (backendLogs === null) failedFeeds.push('session_logs');
+        if (backendSchoolDocs === null) failedFeeds.push('school_documents');
+
+        if (backendLogs !== null) {
+          setSessionLogs(backendLogs);
+          if (backendSchools !== null) {
+            resolvedSchools = resolveSchoolsWithLogs(backendSchools, backendLogs);
+            setSchools(resolvedSchools);
+          }
+        }
+
+        if (backendSchoolDocs !== null) {
+          setSchoolDocuments(backendSchoolDocs);
+        }
+
+        if (backendModules && backendModules.length > 0) {
+          setCurriculumModules(backendModules);
+        }
+
+        if (backendSessions && backendSessions.length > 0) {
+          setCurriculumSessions(backendSessions);
+        }
+
+        if (backendQuestions && backendQuestions.length > 0) {
+          setQuestions(backendQuestions);
+        }
+
+        if (backendBundleAudits && backendBundleAudits.length > 0) {
+          setBundleAudits(backendBundleAudits);
+        }
+
+        // Stage 2: Fetch students & assessments scoped strictly to this user's role/schools
+        // (Field Trainers & Coordinators only download their own assigned/org schools instead of 4,000+ rows).
+        let backendStudents: Student[] | null = null;
+        let backendAssessments: Awaited<ReturnType<typeof apiService.getAllAssessmentsWithResponses>> = null;
+
+        if (resolvedUser.role === 'TRUST_ADMIN') {
+          [backendStudents, backendAssessments] = await Promise.all([
+            apiService.getAllStudents(),
+            apiService.getAllAssessmentsWithResponses(),
+          ]);
+        } else {
+          const scopedSchoolIds = getScopedSchoolsForUser(
+            resolvedSchools,
+            resolvedUser,
+            backendOrgs || []
+          ).map((s) => s.id);
+          backendStudents = await apiService.getStudentsBySchoolIds(scopedSchoolIds);
+          if (backendStudents !== null) {
+            const scopedStudentIds = backendStudents.map((st) => st.id);
+            backendAssessments = await apiService.getAssessmentsByStudentIds(scopedStudentIds);
+          }
+        }
+
+        if (isSigningOutRef.current) return;
+
+        if (backendStudents === null) failedFeeds.push('students');
+        if (backendAssessments === null) failedFeeds.push('assessments');
+
+        if (failedFeeds.length > 0) {
+          setBackendSyncError(
+            `Could not load live database records (${failedFeeds.join(', ')}). Check internet connectivity or Supabase RLS policies.`
+          );
+        }
+
+        if (backendStudents !== null) {
         setStudents(backendStudents);
 
-        // Reconstruct assessment pairs for all students and papers from Supabase
+        // Reconstruct assessment pairs in O(N) using Map lookups (avoids O(N*M) UI thread stalls)
         const assessmentsList = backendAssessments || [];
+        const assessmentByKey = new Map<string, (typeof assessmentsList)[number]>();
+        for (const a of assessmentsList) {
+          assessmentByKey.set(`${a.studentId}|${a.paperType}|${a.phase}`, a);
+        }
+        const schoolNameById = new Map<string, string>(
+          (backendSchools || []).map((s) => [s.id, s.name])
+        );
+        const questionNumById = new Map<string, number>(
+          (backendQuestions || []).map((bq) => [bq.id, bq.questionNumber])
+        );
+
         const allPairs: StudentAssessmentPair[] = [];
 
         backendStudents.forEach((student) => {
           (['MKMH', 'MMAT', 'ERT'] as PaperType[]).forEach((pType) => {
-            const preRec = assessmentsList.find(
-              (a) => a.studentId === student.id && a.paperType === pType && a.phase === 'PRE'
-            );
-            const postRec = assessmentsList.find(
-              (a) => a.studentId === student.id && a.paperType === pType && a.phase === 'POST'
-            );
+            const preRec = assessmentByKey.get(`${student.id}|${pType}|PRE`);
+            const postRec = assessmentByKey.get(`${student.id}|${pType}|POST`);
 
             const preTest: AssessmentRecord | undefined = preRec
               ? {
@@ -555,18 +635,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 correctCount: preRec.correctCount,
                 scorePercentage: preRec.scorePercentage,
                 completedAt: preRec.completedAt,
-                responses: preRec.responses.map((r, idx) => {
-                  const qNum =
-                    backendQuestions?.find((bq) => bq.id === r.questionId)?.questionNumber ||
-                    idx + 1;
-                  return {
-                    questionId: r.questionId,
-                    questionNumber: qNum,
-                    selectedOptionCode: r.selectedOptionCode,
-                    isCorrect: r.isCorrect,
-                    pointsAwarded: r.pointsAwarded,
-                  };
-                }),
+                responses: preRec.responses.map((r, idx) => ({
+                  questionId: r.questionId,
+                  questionNumber: questionNumById.get(r.questionId) || idx + 1,
+                  selectedOptionCode: r.selectedOptionCode,
+                  isCorrect: r.isCorrect,
+                  pointsAwarded: r.pointsAwarded,
+                })),
               }
               : undefined;
 
@@ -583,18 +658,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 correctCount: postRec.correctCount,
                 scorePercentage: postRec.scorePercentage,
                 completedAt: postRec.completedAt,
-                responses: postRec.responses.map((r, idx) => {
-                  const qNum =
-                    backendQuestions?.find((bq) => bq.id === r.questionId)?.questionNumber ||
-                    idx + 1;
-                  return {
-                    questionId: r.questionId,
-                    questionNumber: qNum,
-                    selectedOptionCode: r.selectedOptionCode,
-                    isCorrect: r.isCorrect,
-                    pointsAwarded: r.pointsAwarded,
-                  };
-                }),
+                responses: postRec.responses.map((r, idx) => ({
+                  questionId: r.questionId,
+                  questionNumber: questionNumById.get(r.questionId) || idx + 1,
+                  selectedOptionCode: r.selectedOptionCode,
+                  isCorrect: r.isCorrect,
+                  pointsAwarded: r.pointsAwarded,
+                })),
               }
               : undefined;
 
@@ -620,7 +690,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             allPairs.push({
               studentId: student.id,
               schoolId: student.schoolId,
-              schoolName: (backendSchools || []).find((s) => s.id === student.schoolId)?.name,
+              schoolName: schoolNameById.get(student.schoolId),
               financialYear: student.financialYear,
               studentName: student.fullName,
               bundleSequenceNo: student.bundleSequenceNo,
@@ -640,34 +710,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAssessmentPairs(allPairs);
       }
 
-      if (backendLogs !== null) {
-        setSessionLogs(backendLogs);
-      }
+        if (backendModules && backendModules.length > 0) {
+          setCurriculumModules(backendModules);
+        }
 
-      if (backendModules && backendModules.length > 0) {
-        setCurriculumModules(backendModules);
-      }
+        if (backendSessions && backendSessions.length > 0) {
+          setCurriculumSessions(backendSessions);
+        }
 
-      if (backendSessions && backendSessions.length > 0) {
-        setCurriculumSessions(backendSessions);
-      }
+        if (backendQuestions && backendQuestions.length > 0) {
+          setQuestions(backendQuestions);
+        }
 
-      if (backendQuestions && backendQuestions.length > 0) {
-        setQuestions(backendQuestions);
+        if (backendBundleAudits && backendBundleAudits.length > 0) {
+          setBundleAudits(backendBundleAudits);
+        }
+      } catch (err: any) {
+        console.warn('Hydration from Supabase error:', err);
+        setBackendSyncError(err?.message || 'Unable to sync live data from Supabase.');
+      } finally {
+        setIsSyncing(false);
+        hydrationInFlightRef.current = null;
       }
+    })();
 
-      if (backendSchoolDocs !== null) {
-        setSchoolDocuments(backendSchoolDocs);
-      }
-      if (backendBundleAudits && backendBundleAudits.length > 0) {
-        setBundleAudits(backendBundleAudits);
-      }
-    } catch (err: any) {
-      console.warn('Hydration from Supabase error:', err);
-      setBackendSyncError(err?.message || 'Unable to sync live data from Supabase.');
-    } finally {
-      setIsSyncing(false);
-    }
+    hydrationInFlightRef.current = run;
+    return run;
   }, [clearLocalSessionState]);
 
   // Hydrate once on initial app mount (login() explicitly triggers hydration on sign-in)

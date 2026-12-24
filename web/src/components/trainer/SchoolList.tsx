@@ -32,6 +32,7 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
     currentUser,
     sessionLogs,
     schoolDocuments,
+    isSyncing,
   } = useApp();
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -95,8 +96,20 @@ export const SchoolList: React.FC<Props> = ({ onNavigateToTab }) => {
         </div>
       )}
 
-      {/* If No Schools Registered Yet */}
-      {visibleSchools.length === 0 ? (
+      {/* If No Schools Registered Yet (or still syncing initial schools) */}
+      {visibleSchools.length === 0 && isSyncing ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-2xs">
+          <div className="w-12 h-12 rounded-full border-4 border-[#233d76]/20 border-t-[#233d76] animate-spin mx-auto mb-3" />
+          <h3 className="text-base font-bold text-slate-800 trust-heading">
+            {language === 'mr' ? 'शाळांची माहिती लोड होत आहे...' : 'Loading your schools...'}
+          </h3>
+          <p className="text-xs text-slate-500 mt-1">
+            {language === 'mr'
+              ? 'कृपया काही सेकंद प्रतीक्षा करा.'
+              : 'Syncing live records from database.'}
+          </p>
+        </div>
+      ) : visibleSchools.length === 0 ? (
         <div className="bg-white rounded-2xl border-2 border-dashed border-slate-200 p-12 text-center shadow-2xs">
           <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center mx-auto text-slate-400 mb-3">
             <Frown className="w-8 h-8" />

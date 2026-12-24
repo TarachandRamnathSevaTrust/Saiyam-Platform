@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { apiService } from '../../lib/api';
 import { ALL_25_SESSIONS } from '@saiyam/shared';
 import { ActiveSchoolBanner } from './ActiveSchoolBanner';
 import { ActionToast } from '../common/ActionToast';
@@ -168,6 +169,26 @@ export const SessionLogger: React.FC<Props> = ({ onBack }) => {
 
         setSessionPhoto1(s1Media?.fileUrl || '');
         setSessionPhoto2(s2Media?.fileUrl || '');
+
+        // Lazy-load photo URLs if summary sync omitted heavy base64 file_url strings
+        const needsMediaHydration = (log.media || []).some((m) => !m.fileUrl);
+        if (needsMediaHydration) {
+          void apiService.getSessionMediaByLogId(log.id).then((loadedMedia) => {
+            if (loadedMedia.length === 0) return;
+            const filtered = loadedMedia.filter(
+              (m) => !(m.fileName || '').toLowerCase().includes('parent_meeting')
+            );
+            const p1 =
+              filtered.find((m) => (m.fileName || '').toLowerCase().includes('photo_1')) ||
+              filtered[0];
+            const p2 =
+              filtered.find(
+                (m) => (m.fileName || '').toLowerCase().includes('photo_2') && m !== p1
+              ) || filtered.find((m) => m !== p1);
+            setSessionPhoto1(p1?.fileUrl || '');
+            setSessionPhoto2(p2?.fileUrl || '');
+          });
+        }
       } else {
         setConductedDate(new Date().toISOString().split('T')[0]);
         setDurationMinutes(45);

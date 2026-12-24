@@ -1,5 +1,6 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { apiService } from '../../lib/api';
 import { OrganizationManagementModal } from './OrganizationManagementModal';
 import { formatOrgName, formatGender, formatAssessmentStatus, matchesFinancialYear } from '../../lib/formatters';
 import { normalizeOrgCode, isSafeMediaUrl } from '../../lib/security';
@@ -49,13 +50,34 @@ export const AdminDashboard: React.FC = () => {
 
   // Quick search query for student table (student name or S-bundle #)
   const [tableSearchQuery, setTableSearchQuery] = useState<string>('');
+  const deferredSearchQuery = useDeferredValue(tableSearchQuery);
 
   // Show 2 students initially, expanding in batches of 5 on "Show More"
   const [visibleStudentsCount, setVisibleStudentsCount] = useState<number>(2);
+  // Show 5 schools initially, expanding in batches of 5 on "Show More"
+  const [visibleSchoolsCount, setVisibleSchoolsCount] = useState<number>(5);
   // Curriculum Phase filter state ('ALL', 1, 2, 3)
   const [curriculumPhaseFilter, setCurriculumPhaseFilter] = useState<'ALL' | 1 | 2 | 3>('ALL');
   const [selectedSessionClassFilter, setSelectedSessionClassFilter] = useState<string>('ALL');
   const [inspectedSessionLog, setInspectedSessionLog] = useState<SessionLog | null>(null);
+
+  // Lazy-load session photos only when the admin opens a specific session log modal
+  useEffect(() => {
+    if (!inspectedSessionLog) return;
+    const hasMissingUrls = (inspectedSessionLog.media || []).some((m) => !m.fileUrl);
+    if (!hasMissingUrls && (inspectedSessionLog.media || []).length > 0) return;
+
+    let cancelled = false;
+    void apiService.getSessionMediaByLogId(inspectedSessionLog.id).then((loadedMedia) => {
+      if (cancelled || loadedMedia.length === 0) return;
+      setInspectedSessionLog((prev) =>
+        prev && prev.id === inspectedSessionLog.id ? { ...prev, media: loadedMedia } : prev
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [inspectedSessionLog]);
 
   const cleanSelectedOrg = normalizeOrgCode(selectedOrgFilter);
 
@@ -143,36 +165,52 @@ export const AdminDashboard: React.FC = () => {
     [trainerScopedSchools]
   );
 
-  const scopeMatchesSchoolId = (schoolId?: string) => {
-    if (!schoolId) return false;
-    if (selectedSchoolFilter !== 'ALL') return schoolId === selectedSchoolFilter;
-    if (selectedTrainerFilter !== 'ALL') return trainerScopedSchoolIds.has(schoolId);
-    if (selectedOrgFilter !== 'ALL') return orgSchoolIds.has(schoolId);
-    return orgSchoolIds.has(schoolId);
-  };
+  const studentById = useMemo(
+    () => new Map(students.map((s) => [s.id, s])),
+    [students]
+  );
 
-  // Filter student pairs by financial year, organization, FT, school, and search query
-  const filteredPairs = assessmentPairs.filter((p) => {
-    if (!matchesFinancialYear(p.financialYear, financialYear)) return false;
-    const student = students.find((s) => s.id === p.studentId);
-    if (!student || !scopeMatchesSchoolId(student.schoolId)) return false;
-    // Search query filter (matches student name or bundle sequence like 'S-1' or '1')
-    if (tableSearchQuery.trim()) {
-      const q = tableSearchQuery.toLowerCase().trim();
-      const matchName = p.studentName.toLowerCase().includes(q);
-      const matchBundle =
-        `s-${p.bundleSequenceNo}`.toLowerCase().includes(q) ||
-        `${p.bundleSequenceNo}` === q;
-      if (!matchName && !matchBundle) return false;
-    }
-    return true;
-  });
+  // Filter student pairs by financial year, organization, FT, school, and deferred search query
+  const filteredPairs = useMemo(() => {
+    const q = deferredSearchQuery.toLowerCase().trim();
+    return assessmentPairs.filter((p) => {
+      if (!matchesFinancialYear(p.financialYear, financialYear)) return false;
+      const student = studentById.get(p.studentId);
+      if (!student) return false;
+      if (selectedSchoolFilter !== 'ALL') {
+        if (student.schoolId !== selectedSchoolFilter) return false;
+      } else if (selectedTrainerFilter !== 'ALL') {
+        if (!trainerScopedSchoolIds.has(student.schoolId)) return false;
+      } else if (!orgSchoolIds.has(student.schoolId)) {
+        return false;
+      }
+      if (q) {
+        const matchName = p.studentName.toLowerCase().includes(q);
+        const matchBundle =
+          `s-${p.bundleSequenceNo}`.toLowerCase().includes(q) ||
+          `${p.bundleSequenceNo}` === q;
+        if (!matchName && !matchBundle) return false;
+      }
+      return true;
+    });
+  }, [
+    assessmentPairs,
+    financialYear,
+    studentById,
+    selectedSchoolFilter,
+    selectedTrainerFilter,
+    trainerScopedSchoolIds,
+    orgSchoolIds,
+    deferredSearchQuery,
+  ]);
 
-  // Group / paginate filteredPairs to display visibleStudentsCount distinct students
+  // Group / paginate filteredPairs to display visibleStudentsCount distinct students (O(N) via Set)
   const { displayedPairs, totalUniqueStudents, visibleUniqueCount, isTruncated } = useMemo(() => {
+    const seenIds = new Set<string>();
     const distinctIds: string[] = [];
     for (const p of filteredPairs) {
-      if (!distinctIds.includes(p.studentId)) {
+      if (!seenIds.has(p.studentId)) {
+        seenIds.add(p.studentId);
         distinctIds.push(p.studentId);
       }
     }
@@ -1081,7 +1119,7 @@ export const AdminDashboard: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 bg-white">
-                      {schoolImpactRows.map((row) => {
+                      {schoolImpactRows.slice(0, visibleSchoolsCount).map((row) => {
                         const fmtDelta = (d: number | null) =>
                           d === null ? (
                             <span className="text-slate-400">—</span>
@@ -1150,6 +1188,58 @@ export const AdminDashboard: React.FC = () => {
                     </tbody>
                   </table>
                 </div>
+                {/* Show More (5-by-5 batch) / Show Less Schools Pagination Control */}
+                {schoolImpactRows.length > 5 && (
+                  <div className="p-3 bg-slate-50 border-t border-[#233d76]/20 flex flex-col sm:flex-row items-center justify-between gap-2">
+                    <span className="text-xs text-slate-600 font-semibold">
+                      {(() => {
+                        const visibleCount = Math.min(visibleSchoolsCount, schoolImpactRows.length);
+                        const isSchoolsTruncated = visibleCount < schoolImpactRows.length;
+                        return language === 'mr'
+                          ? isSchoolsTruncated
+                            ? `सध्या ${visibleCount} शाळा दाखवत आहे (एकूण ${schoolImpactRows.length} शाळांपैकी)`
+                            : `सर्व ${schoolImpactRows.length} शाळा दाखवत आहे`
+                          : isSchoolsTruncated
+                          ? `Showing ${visibleCount} of ${schoolImpactRows.length} schools`
+                          : `Showing all ${schoolImpactRows.length} schools`;
+                      })()}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {visibleSchoolsCount > 5 && (
+                        <button
+                          type="button"
+                          onClick={() => setVisibleSchoolsCount(5)}
+                          className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-[#233d76] border border-slate-300 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                        >
+                          <span>{language === 'mr' ? 'कमी दाखवा (५)' : 'Show Less (5)'}</span>
+                          <ChevronUp className="w-3.5 h-3.5 text-[#233d76]" />
+                        </button>
+                      )}
+                      {visibleSchoolsCount < schoolImpactRows.length && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleSchoolsCount((prev) =>
+                              Math.min(schoolImpactRows.length, prev + 5)
+                            )
+                          }
+                          className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 bg-[#233d76] hover:bg-[#1b2f5c] text-white rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs"
+                        >
+                          <span>
+                            {(() => {
+                              const remaining = schoolImpactRows.length - visibleSchoolsCount;
+                              const batch = Math.min(5, remaining);
+                              return language === 'mr'
+                                ? `आणखी ${batch} दाखवा (${remaining} शिल्लक)`
+                                : `Show ${batch} More (${remaining} remaining)`;
+                            })()}
+                          </span>
+                          <ChevronDown className="w-3.5 h-3.5 text-[#dfaf27]" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

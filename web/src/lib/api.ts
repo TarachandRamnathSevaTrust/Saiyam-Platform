@@ -44,6 +44,26 @@ export const apiService = {
     return allRows;
   },
 
+  // Keyset (cursor) pagination by primary key `id` to avoid slow OFFSET scans + RLS timeouts
+  async fetchAllKeyset<T extends { id: string }>(
+    queryBuilder: (lastId: string | null, limit: number) => PromiseLike<{ data: T[] | null; error: any }>,
+    pageSize = 500
+  ): Promise<T[]> {
+    const allRows: T[] = [];
+    let lastId: string | null = null;
+
+    while (true) {
+      const { data, error } = await queryBuilder(lastId, pageSize);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      allRows.push(...data);
+      if (data.length < pageSize) break;
+      lastId = data[data.length - 1].id;
+    }
+
+    return allRows;
+  },
+
   // Safely resolve authenticated profile without unescaped string interpolation in .or()
   async fetchProfileForAuthUser(authUserId: string, email: string): Promise<any | null> {
     if (!supabase) return null;
@@ -990,27 +1010,84 @@ export const apiService = {
     if (!supabase) return null;
     try {
       const client = supabase;
-      const data = await this.fetchAllPaginated((from, to) =>
-        client
+      const data = await this.fetchAllKeyset((lastId, limit) => {
+        let query = client
           .from('students')
-          .select('*')
-          .order('bundle_sequence_no', { ascending: true })
-          .range(from, to)
-      );
+          .select(
+            'id, school_id, financial_year, bundle_sequence_no, full_name, gender, standard, division, created_at'
+          )
+          .order('id', { ascending: true })
+          .limit(limit);
+        if (lastId) {
+          query = query.gt('id', lastId);
+        }
+        return query;
+      }, 500);
 
-      return data.map((row) => ({
-        id: row.id,
-        schoolId: row.school_id,
-        financialYear: row.financial_year || '2025-26',
-        bundleSequenceNo: row.bundle_sequence_no,
-        fullName: row.full_name,
-        gender: row.gender,
-        standard: row.standard,
-        division: row.division,
-        createdAt: row.created_at,
-      }));
+      return data
+        .map((row) => ({
+          id: row.id,
+          schoolId: row.school_id,
+          financialYear: row.financial_year || '2025-26',
+          bundleSequenceNo: row.bundle_sequence_no,
+          fullName: row.full_name,
+          gender: row.gender,
+          standard: row.standard,
+          division: row.division,
+          createdAt: row.created_at,
+        }))
+        .sort((a, b) => (a.bundleSequenceNo || 0) - (b.bundleSequenceNo || 0));
     } catch (err) {
       console.warn('Supabase fetch all students error:', err);
+      return null;
+    }
+  },
+
+  async getStudentsBySchoolIds(schoolIds: string[]): Promise<Student[] | null> {
+    if (!supabase) return null;
+    if (schoolIds.length === 0) return [];
+    try {
+      const client = supabase;
+      const chunks: string[][] = [];
+      for (let i = 0; i < schoolIds.length; i += 50) {
+        chunks.push(schoolIds.slice(i, i + 50));
+      }
+
+      const chunkResults = await Promise.all(
+        chunks.map((chunk) =>
+          this.fetchAllKeyset((lastId, limit) => {
+            let query = client
+              .from('students')
+              .select(
+                'id, school_id, financial_year, bundle_sequence_no, full_name, gender, standard, division, created_at'
+              )
+              .in('school_id', chunk)
+              .order('id', { ascending: true })
+              .limit(limit);
+            if (lastId) {
+              query = query.gt('id', lastId);
+            }
+            return query;
+          }, 500)
+        )
+      );
+
+      return chunkResults
+        .flat()
+        .map((row) => ({
+          id: row.id,
+          schoolId: row.school_id,
+          financialYear: row.financial_year || '2025-26',
+          bundleSequenceNo: row.bundle_sequence_no,
+          fullName: row.full_name,
+          gender: row.gender,
+          standard: row.standard,
+          division: row.division,
+          createdAt: row.created_at,
+        }))
+        .sort((a, b) => (a.bundleSequenceNo || 0) - (b.bundleSequenceNo || 0));
+    } catch (err) {
+      console.warn('Supabase fetch scoped students error:', err);
       return null;
     }
   },
@@ -1111,22 +1188,32 @@ export const apiService = {
   // ============================================================================
   // SESSION LOGS (सत्र नोंदी)
   // ============================================================================
-  async getSessionLogs(schoolId?: string): Promise<SessionLog[] | null> {
+  async getSessionLogs(schoolId?: string, includeMediaUrls = true): Promise<SessionLog[] | null> {
     if (!supabase) return null;
     try {
       const client = supabase;
-      const data = await this.fetchAllPaginated((from, to) => {
+      const selectClause = includeMediaUrls
+        ? '*, session_media(*)'
+        : '*, session_media(id, session_log_id, media_type, file_name, file_size_bytes, uploaded_at)';
+      const data = await this.fetchAllKeyset((lastId, limit) => {
         let query = client
           .from('session_logs')
-          .select('*, session_media(*)')
-          .order('conducted_date', { ascending: false })
-          .range(from, to);
+          .select(selectClause)
+          .order('id', { ascending: true })
+          .limit(limit);
 
         if (schoolId) {
           query = query.eq('school_id', schoolId);
         }
+        if (lastId) {
+          query = query.gt('id', lastId);
+        }
         return query;
-      });
+      }, 500);
+
+      data.sort((a: any, b: any) =>
+        String(b.conducted_date || '').localeCompare(String(a.conducted_date || ''))
+      );
 
       return data.map((row: any) => ({
         id: row.id,
@@ -1144,12 +1231,16 @@ export const apiService = {
         specialNotes: row.special_notes || '',
         conductedBy: row.conducted_by,
         media: (row.session_media || [])
-          .filter((m: any) => isSafeMediaUrl(m.file_url) && !m.file_url.includes('example.com'))
+          .filter((m: any) =>
+            includeMediaUrls
+              ? isSafeMediaUrl(m.file_url) && !m.file_url.includes('example.com')
+              : true
+          )
           .map((m: any) => ({
             id: m.id,
             sessionLogId: m.session_log_id,
             mediaType: m.media_type,
-            fileUrl: m.file_url,
+            fileUrl: includeMediaUrls ? m.file_url : '',
             fileName: m.file_name,
             fileSizeBytes: m.file_size_bytes,
             uploadedAt: m.uploaded_at,
@@ -1159,6 +1250,31 @@ export const apiService = {
     } catch (err) {
       console.warn('Supabase fetch session logs error:', err);
       return null;
+    }
+  },
+
+  async getSessionMediaByLogId(sessionLogId: string): Promise<SessionLog['media']> {
+    if (!supabase || !isValidUuid(sessionLogId)) return [];
+    try {
+      const { data, error } = await supabase
+        .from('session_media')
+        .select('*')
+        .eq('session_log_id', sessionLogId);
+
+      if (error || !data) return [];
+      return data
+        .filter((m: any) => isSafeMediaUrl(m.file_url) && !m.file_url.includes('example.com'))
+        .map((m: any) => ({
+          id: m.id,
+          sessionLogId: m.session_log_id,
+          mediaType: m.media_type,
+          fileUrl: m.file_url,
+          fileName: m.file_name,
+          fileSizeBytes: m.file_size_bytes,
+          uploadedAt: m.uploaded_at,
+        }));
+    } catch {
+      return [];
     }
   },
 
@@ -1612,9 +1728,19 @@ export const apiService = {
     if (!supabase) return null;
     try {
       const client = supabase;
-      const assessmentRows = await this.fetchAllPaginated((from, to) =>
-        client.from('assessments').select('*').range(from, to)
-      );
+      const assessmentRows = await this.fetchAllKeyset((lastId, limit) => {
+        let query = client
+          .from('assessments')
+          .select(
+            'id, student_id, paper_type, phase, total_questions, answered_count, correct_count, score_percentage, completed_at, created_at, recorded_by'
+          )
+          .order('id', { ascending: true })
+          .limit(limit);
+        if (lastId) {
+          query = query.gt('id', lastId);
+        }
+        return query;
+      }, 500);
       if (!assessmentRows || assessmentRows.length === 0) return [];
 
       // Individual item responses are lazy-loaded on demand via getStudentAssessmentResponses()
@@ -1634,6 +1760,73 @@ export const apiService = {
       }));
     } catch (err) {
       console.warn('Supabase fetch assessments error:', err);
+      return null;
+    }
+  },
+
+  async getAssessmentsByStudentIds(studentIds: string[]): Promise<
+    Array<{
+      id: string;
+      studentId: string;
+      paperType: PaperType;
+      phase: 'PRE' | 'POST';
+      totalQuestions: number;
+      answeredCount: number;
+      correctCount: number;
+      scorePercentage: number;
+      completedAt: string;
+      recordedBy?: string;
+      responses: Array<{
+        questionId: string;
+        selectedOptionCode?: string;
+        isCorrect?: boolean;
+        pointsAwarded?: number;
+      }>;
+    }> | null
+  > {
+    if (!supabase) return null;
+    if (studentIds.length === 0) return [];
+    try {
+      const client = supabase;
+      const chunks: string[][] = [];
+      for (let i = 0; i < studentIds.length; i += 150) {
+        chunks.push(studentIds.slice(i, i + 150));
+      }
+
+      const chunkResults = await Promise.all(
+        chunks.map((chunk) =>
+          this.fetchAllKeyset((lastId, limit) => {
+            let query = client
+              .from('assessments')
+              .select(
+                'id, student_id, paper_type, phase, total_questions, answered_count, correct_count, score_percentage, completed_at, created_at, recorded_by'
+              )
+              .in('student_id', chunk)
+              .order('id', { ascending: true })
+              .limit(limit);
+            if (lastId) {
+              query = query.gt('id', lastId);
+            }
+            return query;
+          }, 500)
+        )
+      );
+
+      return chunkResults.flat().map((row) => ({
+        id: row.id,
+        studentId: row.student_id,
+        paperType: row.paper_type as PaperType,
+        phase: row.phase as 'PRE' | 'POST',
+        totalQuestions: row.total_questions,
+        answeredCount: row.answered_count,
+        correctCount: row.correct_count,
+        scorePercentage: Number(row.score_percentage),
+        completedAt: row.completed_at || row.created_at,
+        recordedBy: row.recorded_by || undefined,
+        responses: [],
+      }));
+    } catch (err) {
+      console.warn('Supabase fetch scoped assessments error:', err);
       return null;
     }
   },
