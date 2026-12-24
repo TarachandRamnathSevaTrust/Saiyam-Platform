@@ -25,6 +25,19 @@ import { getCurrentFinancialYear, getAvailableFinancialYears } from '../lib/form
 import { clearSupabaseAuthStorage, isValidUuid, normalizeOrgCode } from '../lib/security';
 import { INITIAL_QUESTIONS } from '@saiyam/shared';
 
+const safeSetLocalStorage = (key: string, value: string): void => {
+  try {
+    localStorage.setItem(key, value);
+  } catch (err) {
+    console.warn(`LocalStorage quota reached for "${key}", clearing stale cache entry:`, err);
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+};
+
 interface AppContextType {
   isLoggedIn: boolean;
   login: (user: UserProfile) => Promise<void>;
@@ -304,7 +317,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (!isLoggedIn) return;
-    localStorage.setItem('saiyam_bundle_audits_v10', JSON.stringify(bundleAudits));
+    safeSetLocalStorage('saiyam_bundle_audits_v10', JSON.stringify(bundleAudits));
   }, [bundleAudits, isLoggedIn]);
 
   const syncSchoolDocument = useCallback((doc: SchoolDocument) => {
@@ -667,54 +680,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isSigningOutRef.current = false;
     setCurrentUser(user);
     setIsLoggedIn(true);
-    localStorage.setItem('saiyam_logged_in_v10', 'true');
-    localStorage.setItem('saiyam_user_v10', JSON.stringify(user));
+    safeSetLocalStorage('saiyam_logged_in_v10', 'true');
+    safeSetLocalStorage('saiyam_user_v10', JSON.stringify(user));
     await hydrateFromBackend();
   };
 
   // Sync state to versioned local storage (v10) only while authenticated
   useEffect(() => {
     if (!isLoggedIn) return;
-    localStorage.setItem('saiyam_user_v10', JSON.stringify(currentUser));
+    safeSetLocalStorage('saiyam_user_v10', JSON.stringify(currentUser));
   }, [currentUser, isLoggedIn]);
 
   useEffect(() => {
     if (!isLoggedIn) return;
-    localStorage.setItem('saiyam_schools_v10', JSON.stringify(schools));
+    safeSetLocalStorage('saiyam_schools_v10', JSON.stringify(schools));
   }, [schools, isLoggedIn]);
 
   useEffect(() => {
     if (!isLoggedIn) return;
-    localStorage.setItem('saiyam_selected_school_v10', JSON.stringify(selectedSchool));
+    safeSetLocalStorage('saiyam_selected_school_v10', JSON.stringify(selectedSchool));
   }, [selectedSchool, isLoggedIn]);
 
   useEffect(() => {
     if (!isLoggedIn) return;
-    localStorage.setItem('saiyam_students_v10', JSON.stringify(students));
+    safeSetLocalStorage('saiyam_students_v10', JSON.stringify(students));
   }, [students, isLoggedIn]);
 
   useEffect(() => {
     if (!isLoggedIn) return;
-    localStorage.setItem('saiyam_assessment_pairs_v10', JSON.stringify(assessmentPairs));
+    // Strip per-question responses arrays from localStorage cache to stay well under 5 MB quota
+    const compactPairs = assessmentPairs.map((pair) => ({
+      ...pair,
+      preTest: pair.preTest ? { ...pair.preTest, responses: [] } : undefined,
+      postTest: pair.postTest ? { ...pair.postTest, responses: [] } : undefined,
+    }));
+    safeSetLocalStorage('saiyam_assessment_pairs_v10', JSON.stringify(compactPairs));
   }, [assessmentPairs, isLoggedIn]);
 
   useEffect(() => {
     if (!isLoggedIn) return;
-    try {
-      localStorage.setItem('saiyam_session_logs_v10', JSON.stringify(sessionLogs));
-    } catch (e) {
-      console.warn('LocalStorage quota limit reached for sessionLogs:', e);
-    }
+    // Strip inline base64 data URLs from localStorage cache
+    const compactLogs = sessionLogs.map((log) => ({
+      ...log,
+      media: (log.media || []).filter((m) => !m.fileUrl?.startsWith('data:')),
+    }));
+    safeSetLocalStorage('saiyam_session_logs_v10', JSON.stringify(compactLogs));
   }, [sessionLogs, isLoggedIn]);
 
   useEffect(() => {
     if (!isLoggedIn) return;
-    localStorage.setItem('saiyam_organizations_v10', JSON.stringify(organizations));
+    safeSetLocalStorage('saiyam_organizations_v10', JSON.stringify(organizations));
   }, [organizations, isLoggedIn]);
 
   useEffect(() => {
     if (!isLoggedIn) return;
-    localStorage.setItem('saiyam_users_v10', JSON.stringify(users));
+    safeSetLocalStorage('saiyam_users_v10', JSON.stringify(users));
   }, [users, isLoggedIn]);
 
   const refreshProfiles = async (): Promise<UserProfile[]> => {
